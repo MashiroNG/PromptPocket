@@ -152,6 +152,23 @@
     return { storedVersion, saved };
   }
 
+  function requireMigration(steps, version) {
+    const migration = steps[version];
+    if (typeof migration !== 'function') {
+      throw new Error(`Missing storage migration from version ${version} to ${version + 1}`);
+    }
+    return migration;
+  }
+
+  function applyMigrationStep(state, version, stepChanges) {
+    state.changes = {
+      ...state.changes,
+      ...stepChanges,
+      [STORAGE_SCHEMA_VERSION_KEY]: version + 1
+    };
+    state.snapshot = { ...state.snapshot, ...state.changes };
+  }
+
   function migrateStorageSnapshot({
     snapshot,
     sanitizeFolders,
@@ -170,26 +187,15 @@
     }
 
     const migrationSteps = getMigrationSteps(migrations, sanitizeFolders, isSafeId);
-    let nextSnapshot = saved;
-    let changes = {};
+    const state = { snapshot: saved, changes: {} };
     for (let version = storedVersion; version < currentVersion; version += 1) {
-      const migration = migrationSteps[version];
-      if (typeof migration !== 'function') {
-        throw new Error(`Missing storage migration from version ${version} to ${version + 1}`);
-      }
-      const stepChanges = migration(nextSnapshot) || {};
-      changes = {
-        ...changes,
-        ...stepChanges,
-        [STORAGE_SCHEMA_VERSION_KEY]: version + 1
-      };
-      nextSnapshot = { ...nextSnapshot, ...changes };
+      const migrate = requireMigration(migrationSteps, version);
+      applyMigrationStep(state, version, migrate(state.snapshot));
     }
 
     return {
-      snapshot: nextSnapshot,
-      changes,
-      migrated: Object.keys(changes).length > 0,
+      ...state,
+      migrated: Object.keys(state.changes).length > 0,
       storageSchemaVersion: currentVersion
     };
   }
@@ -248,22 +254,12 @@
       if (storedVersion === currentVersion) return;
 
       const migrationSteps = getMigrationSteps(migrations, sanitizeFolders, isSafeId);
-      let snapshot = saved;
-      let changes = {};
+      const state = { snapshot: saved, changes: {} };
       for (let version = storedVersion; version < currentVersion; version += 1) {
-        const migration = migrationSteps[version];
-        if (typeof migration !== 'function') {
-          throw new Error(`Missing storage migration from version ${version} to ${version + 1}`);
-        }
-        const stepChanges = await migration(snapshot);
-        changes = {
-          ...changes,
-          ...(stepChanges || {}),
-          [STORAGE_SCHEMA_VERSION_KEY]: version + 1
-        };
-        snapshot = { ...snapshot, ...changes };
+        const migrate = requireMigration(migrationSteps, version);
+        applyMigrationStep(state, version, await migrate(state.snapshot));
       }
-      await storage.set(changes);
+      await storage.set(state.changes);
     }
 
     function ensureMigrated() {
