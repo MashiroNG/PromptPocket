@@ -187,6 +187,25 @@ function titles(entries) {
 
 {
   const folders = [
+    { id: 'first', prompts: [
+      { id: 'newer', pinned: true, pinnedAt: '2026-06-02T00:00:00.000Z' },
+      { id: 'invalid', pinned: true, pinnedAt: 'invalid', timestamp: '2026-06-03T00:00:00.000Z' },
+      { id: 'normal', pinned: false },
+      null
+    ] },
+    { id: 'second', prompts: [
+      { id: 'tied', pinned: true, timestamp: '2026-06-02T00:00:00.000Z' },
+      { id: 'legacy', pinned: true, timestamp: '2026-06-01T00:00:00.000Z' }
+    ] }
+  ];
+  assert.deepEqual(
+    logic.getPinnedPromptEntries(folders).map(({ folder, prompt }) => [folder.id, prompt.id]),
+    [['first', 'newer'], ['second', 'tied'], ['second', 'legacy'], ['first', 'invalid']]
+  );
+}
+
+{
+  const folders = [
     {
       id: 'f1',
       name: 'A',

@@ -142,10 +142,6 @@ function getSelectedFolder() {
   return folders.find(f => f.id === selectedFolderId);
 }
 
-function normalizeSearch(s) {
-  return promptPocketLogic.normalizeSearch(s);
-}
-
 function getSearchTokens() {
   return promptPocketLogic.getSearchTokens(promptSearchQuery);
 }
@@ -194,7 +190,7 @@ function highlightMatches(text, tokens) {
 function getPromptPreviewText(text, tokens) {
   const source = String(text || '');
   if (source.length <= 120) return source;
-  const normalized = normalizeSearch(source);
+  const normalized = promptPocketLogic.normalizeSearch(source);
   const firstMatch = (tokens || [])
     .map(token => normalized.indexOf(token))
     .filter(index => index >= 0)
@@ -660,20 +656,6 @@ function togglePromptPinned(promptId) {
   afterFoldersSaved(loadFolders);
 }
 
-function getPinnedTime(prompt) {
-  return promptPocketLogic.getPinnedTime(prompt);
-}
-
-function getPinnedPromptEntries() {
-  const entries = [];
-  folders.forEach((folder) => {
-    (folder.prompts || []).forEach((prompt) => {
-      if (prompt && prompt.pinned) entries.push({ folder, prompt });
-    });
-  });
-  return entries.sort((a, b) => getPinnedTime(b.prompt) - getPinnedTime(a.prompt));
-}
-
 function getQuickPromptEntries() {
   return promptPocketLogic.getQuickPromptEntries(folders);
 }
@@ -711,7 +693,7 @@ function closeQuickManager() {
 function renderPinnedManager() {
   const listEl = document.getElementById('pinnedManagerList');
   if (!listEl) return;
-  const entries = getPinnedPromptEntries();
+  const entries = promptPocketLogic.getPinnedPromptEntries(folders);
   if (entries.length === 0) {
     listEl.innerHTML = '<div class="pinned-empty">还没有置顶提示词。可以在提示词卡片的更多菜单里置顶。</div>';
     return;
@@ -790,19 +772,12 @@ function renderQuickManager() {
 }
 
 function getQuickManagerTokens() {
-  return normalizeSearch(quickManagerQuery).split(/\s+/).filter(Boolean);
+  return promptPocketLogic.getSearchTokens(quickManagerQuery);
 }
 
 function filterQuickManagerEntries(entries, tokens) {
   if (!tokens || tokens.length === 0) return entries;
-  return entries.filter(({ folder, prompt }) => {
-    const haystack = normalizeSearch([
-      prompt.title || '',
-      prompt.text || '',
-      folder.name || ''
-    ].join(' '));
-    return tokens.every(token => haystack.includes(token));
-  });
+  return entries.filter(({ folder, prompt }) => promptPocketLogic.promptMatchesSearch(prompt, folder, tokens));
 }
 
 function applyPinnedPromptOrder(entries) {
@@ -836,7 +811,7 @@ function onPinnedManagerDrop(e, targetPromptId) {
   e.preventDefault();
   onItemDragLeave(e);
   if (!dragState || dragState.type !== 'pinnedPrompt') return;
-  const entries = getPinnedPromptEntries();
+  const entries = promptPocketLogic.getPinnedPromptEntries(folders);
   const sourceIndex = entries.findIndex(entry => entry.prompt.id === dragState.id);
   const targetIndex = entries.findIndex(entry => entry.prompt.id === targetPromptId);
   if (sourceIndex < 0 || targetIndex < 0) return;
@@ -868,7 +843,7 @@ function onQuickManagerDrop(e, targetPromptId) {
 }
 
 function movePinnedManagerItem(promptId, direction) {
-  const entries = getPinnedPromptEntries();
+  const entries = promptPocketLogic.getPinnedPromptEntries(folders);
   const sourceIndex = entries.findIndex(entry => entry.prompt.id === promptId);
   if (sourceIndex < 0) return;
   const targetIndex = sourceIndex + direction;

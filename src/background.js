@@ -122,11 +122,6 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-function getPinnedTime(prompt) {
-  const time = Date.parse(prompt && (prompt.pinnedAt || prompt.timestamp || ''));
-  return Number.isFinite(time) ? time : 0;
-}
-
 function getOrCreateInbox(folders) {
   let inbox = folders.find(f => f && (f.name === DEFAULT_FOLDER_NAME || f.name === 'Inbox'));
   if (!inbox) {
@@ -257,18 +252,6 @@ async function savePromptDraftToFolder(draft) {
   await buildContextMenu();
 }
 
-function getPinnedPrompts(folders) {
-  const pinned = [];
-  for (const folder of folders) {
-    for (const prompt of folder.prompts || []) {
-      if (prompt && prompt.pinned) pinned.push({ folder, prompt });
-    }
-  }
-  return pinned
-    .sort((a, b) => getPinnedTime(b.prompt) - getPinnedTime(a.prompt))
-    .slice(0, MAX_PINNED_PROMPTS);
-}
-
 function findPromptById(folders, promptId) {
   for (const folder of folders) {
     const prompt = (folder.prompts || []).find(p => p.id === promptId);
@@ -341,7 +324,7 @@ async function rebuildContextMenu() {
   await createContextMenu({ id: 'rcp_save_sep', type: 'separator', parentId: MENU_ROOT, contexts: ['selection'] });
 
   const folders = await getFolders();
-  const pinnedPrompts = getPinnedPrompts(folders);
+  const pinnedPrompts = PromptPocketLogic.getPinnedPromptEntries(folders).slice(0, MAX_PINNED_PROMPTS);
   for (const { prompt } of pinnedPrompts) {
     await createContextMenu({
       id: PINNED_PROMPT_PREFIX + prompt.id,

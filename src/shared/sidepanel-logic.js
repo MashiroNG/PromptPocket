@@ -246,6 +246,16 @@
     return Number.isFinite(time) ? time : 0;
   }
 
+  function getPinnedPromptEntries(folders) {
+    const entries = [];
+    for (const folder of folders) {
+      for (const prompt of folder.prompts || []) {
+        if (prompt && prompt.pinned) entries.push({ folder, prompt });
+      }
+    }
+    return entries.sort((a, b) => getPinnedTime(b.prompt) - getPinnedTime(a.prompt));
+  }
+
   function getQuickTime(prompt) {
     const time = Date.parse(prompt && (prompt.quickAt || ''));
     return Number.isFinite(time) ? time : 0;
@@ -437,8 +447,7 @@
     getPromptDisplayItems,
     getPromptInsertIndex,
     applyPromptDisplayOrder,
-    getPinnedTime,
-    getQuickTime,
+    getPinnedPromptEntries,
     getQuickPromptEntries,
     getQuickPromptItems,
     mergeImportedFolders,
