@@ -492,11 +492,6 @@ async function tryAutoPasteInTab(tabId, text, frameId, url) {
   return sendMessageWithRetry(tabId, request.message, 8, 600, frameId);
 }
 
-function applySelectionTemplate(template, selectedText) {
-  const base = (template || '').toString();
-  return base.replace(/{{\s*text\s*}}/gi, selectedText || '');
-}
-
 function buildTargetUrl(baseUrl, queryParam, text) {
   if (!baseUrl) return null;
   const trimmed = String(baseUrl).trim();
@@ -546,7 +541,7 @@ async function handleAiOnSelectionClick(promptId, targetId, selectionText) {
   const target = aiTargets.find(t => t.id === targetId);
   if (!prompt || !target) return;
 
-  const composed = applySelectionTemplate(prompt.template || '', selectionText || '');
+  const composed = PromptPocketLogic.applySelectionTemplate(prompt.template, selectionText);
   const usePasteFallback = !!target.usePasteFallback;
   const baseUrl = target.baseUrl || '';
 

@@ -378,6 +378,12 @@
     return { folders: next, addedFolders, addedPrompts, skippedPrompts };
   }
 
+  function applySelectionTemplate(template, selectedText) {
+    const base = (template || '').toString();
+    // Selection commands preserve JavaScript replacement tokens in the selected text.
+    return base.replace(/{{\s*text\s*}}/gi, selectedText || '');
+  }
+
   function getPromptPocketPlatform(hostname) {
     const host = String(hostname || '').toLowerCase();
     if (/(^|\.)chatgpt\.com$/i.test(host) || /(^|\.)chat\.openai\.com$/i.test(host)) return 'chatgpt';
@@ -451,6 +457,7 @@
     getQuickPromptEntries,
     getQuickPromptItems,
     mergeImportedFolders,
+    applySelectionTemplate,
     getPromptPocketPlatform,
     isChatGptPlanPath,
     isChatGptConversationContext,

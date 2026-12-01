@@ -11,6 +11,15 @@ function titles(entries) {
 }
 
 {
+  const { applySelectionTemplate } = logic;
+  assert.equal(applySelectionTemplate('{{text}} / {{ \tTeXt\n }}', '选区'), '选区 / 选区');
+  assert.equal(applySelectionTemplate('固定指令 {{other}}', '选区'), '固定指令 {{other}}');
+  assert.equal(applySelectionTemplate('A{{ TEXT }}B', "$$/$&/$`/$'/$1"), 'A$/{{ TEXT }}/A/B/$1B');
+  assert.equal(applySelectionTemplate('A{{text}}B', undefined), 'AB');
+  assert.equal(applySelectionTemplate(42, '选区'), '42');
+}
+
+{
   const backups = [];
   const folders = [{
     id: 'folder_a',

@@ -314,11 +314,6 @@ document.addEventListener('keydown', event => {
   }
 }, true);
 
-function applySelectionTemplateText(template, selectedText) {
-  const base = (template || '').toString();
-  return base.replace(/{{\s*text\s*}}/gi, selectedText || '');
-}
-
 function createSelectionFloatButton(id, text, isPrimary = false) {
   const button = document.createElement('button');
   button.id = id;
@@ -353,7 +348,7 @@ async function useSelectionCommand(command) {
     removeFloatButton();
     return;
   }
-  const composed = applySelectionTemplateText(command.template || '', text);
+  const composed = PromptPocketLogic.applySelectionTemplate(command.template, text);
   chrome.runtime.sendMessage({ action: 'useSelectionCommand', text: composed }, response => {
     if (chrome.runtime.lastError || !response || !response.success) {
       showContentNotice(chrome.runtime.lastError && chrome.runtime.lastError.message || response && response.error || '执行快捷指令失败');
