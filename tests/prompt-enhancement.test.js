@@ -208,6 +208,52 @@ async function run() {
   assert.equal(failedSave.calls.at(-1)[0], 'https://api.example.com/v1/chat/completions');
   assert.equal(failedSave.calls.at(-1)[1].headers.Authorization, `Bearer ${secret}`);
 
+  const concurrent = harness();
+  await concurrent.save({ model: 'first-model' });
+  const getConfig = concurrent.chrome.storage.local.get;
+  let nextSave;
+  concurrent.chrome.storage.local.get = async key => {
+    concurrent.chrome.storage.local.get = getConfig;
+    const snapshot = await getConfig(key);
+    nextSave = concurrent.save({ model: 'second-model', baseURL: 'https://api.example.com/next' }, 'second-test-key');
+    // Give any unqueued save a turn after the config snapshot but before the key read.
+    await new Promise(resolve => setImmediate(resolve));
+    return snapshot;
+  };
+  assert.deepEqual(await concurrent.send({ action: 'testPromptEnhancementConfig' }), { success: true, model: 'first-model' });
+  assert.equal(concurrent.calls[0][0], 'https://api.example.com/v1/chat/completions');
+  assert.equal(concurrent.calls[0][1].headers.Authorization, `Bearer ${secret}`);
+  assert.equal((await nextSave).success, true);
+  assert.deepEqual(await concurrent.send({ action: 'testPromptEnhancementConfig' }), { success: true, model: 'second-model' });
+  assert.equal(concurrent.calls[1][0], 'https://api.example.com/next/chat/completions');
+  assert.equal(concurrent.calls[1][1].headers.Authorization, 'Bearer second-test-key');
+
+  const setConcurrentConfig = concurrent.chrome.storage.local.set;
+  concurrent.chrome.storage.local.set = async values => {
+    if (values.promptEnhancementConfig.model === 'rejected-model') throw new Error('simulated write failure');
+    return setConcurrentConfig(values);
+  };
+  const rejected = concurrent.save({ model: 'rejected-model' }, 'rejected-test-key');
+  const afterRejection = concurrent.send({ action: 'testPromptEnhancementConfig' });
+  const recovered = concurrent.save({ model: 'recovered-model' }, 'recovered-test-key');
+  assert.deepEqual(await rejected, { success: false, error: ERRORS.storage });
+  assert.deepEqual(await afterRejection, { success: true, model: 'second-model' });
+  assert.equal(concurrent.calls[2][1].headers.Authorization, 'Bearer second-test-key');
+  assert.equal((await recovered).success, true);
+  assert.deepEqual(await concurrent.send({ action: 'testPromptEnhancementConfig' }), { success: true, model: 'recovered-model' });
+  assert.equal(concurrent.calls[3][1].headers.Authorization, 'Bearer recovered-test-key');
+
+  let finishList;
+  concurrent.respond(() => new Promise(resolve => { finishList = resolve; }));
+  const pendingList = concurrent.send({ action: 'listPromptEnhancementModels', config: config(), apiKey: '' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof finishList, 'function', 'model listing starts with the saved same-origin key');
+  const saveDuringList = concurrent.save({ model: 'saved-during-list' });
+  const savedDuringList = await Promise.race([saveDuringList, new Promise(resolve => setImmediate(resolve))]);
+  finishList(new Response('{"data":[{"id":"listed-model"}]}'));
+  assert.equal(savedDuringList?.success, true, 'a pending model list does not hold the settings queue');
+  assert.deepEqual(await pendingList, { success: true, models: ['listed-model'] });
+
   await h.save();
   const unsavedKey = 'sk-unsaved-private-key';
   const unsavedConfig = { baseURL: 'https://unsaved.example.com/v1/', authMode: 'bearer' };

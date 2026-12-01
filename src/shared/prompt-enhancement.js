@@ -129,7 +129,12 @@
   function createMessageHandler({ chrome, fetch: fetchImpl = (...args) => fetch(...args), timeoutMs = 25000, keyStore = createKeyStore() }) {
     const pending = new Set();
     let trustedSession;
-    let saves = Promise.resolve();
+    let settingsQueue = Promise.resolve();
+    function enqueueSettings(operation) {
+      const result = settingsQueue.then(operation);
+      settingsQueue = result.catch(() => {});
+      return result;
+    }
     const ensureTrustedSession = () => {
       if (!trustedSession) {
         trustedSession = chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })
@@ -172,7 +177,6 @@
       });
     }
     async function getConfig() {
-      await saves;
       const stored = await storage(async () => (await chrome.storage.local.get(CONFIG_KEY))[CONFIG_KEY]);
       if (!stored) { await readKey(''); return { success: true, config: null, hasApiKey: false }; }
       const config = normalizeConfig(stored);
@@ -327,18 +331,18 @@
         throw error;
       } finally { clearTimeout(timer); controller.abort(); }
     }
-    async function savedSettings() {
-      await saves;
-      const config = await readConfig();
-      return { config, key: await readKey(serviceDetails(config).origin) };
+    function savedSettings() {
+      return enqueueSettings(async () => {
+        const config = await readConfig();
+        return { config, key: await readKey(serviceDetails(config).origin) };
+      });
     }
     async function listModels(msg) {
-      await saves;
       const config = normalizeConfig(msg.config, { requireModel: false });
       const suppliedKey = validateKey(msg.apiKey);
       if (typeof msg.clearApiKey !== 'undefined' && typeof msg.clearApiKey !== 'boolean') fail('key');
       const key = config.authMode === 'bearer' && !msg.clearApiKey
-        ? suppliedKey || await readKey(serviceDetails(config).origin) : '';
+        ? suppliedKey || await enqueueSettings(() => readKey(serviceDetails(config).origin)) : '';
       const models = await request(config, key, {
         path: '/models',
         parse: data => {
@@ -411,10 +415,8 @@
         return true;
       }
       let operation;
-      if (msg.action === 'savePromptEnhancementConfig') {
-        operation = saves.then(() => saveConfig(msg));
-        saves = operation.catch(() => {});
-      } else if (msg.action === 'getPromptEnhancementConfig') operation = getConfig();
+      if (msg.action === 'savePromptEnhancementConfig') operation = enqueueSettings(() => saveConfig(msg));
+      else if (msg.action === 'getPromptEnhancementConfig') operation = enqueueSettings(getConfig);
       else if (msg.action === 'listPromptEnhancementModels') operation = listModels(msg);
       else operation = testConfig();
       operation.then(sendResponse).catch(error => sendResponse({
