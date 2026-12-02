@@ -26,6 +26,7 @@
   let busy = false;
   let loaded = false;
   let lastOrigin = origin();
+  let lastBaseURL = normalizedBaseURL();
   let savedKeyOrigin = '';
   const allowedErrors = new Set(Object.values(ERRORS));
   const errorHints = new Map([
@@ -38,6 +39,11 @@
   ]);
   function origin() {
     try { return new URL(baseURL.value.trim()).origin; } catch (_) { return ''; }
+  }
+  function normalizedBaseURL() {
+    try {
+      return PromptPocketEnhancement.normalizeConfig({ baseURL: baseURL.value, authMode: 'none' }, { requireModel: false }).baseURL;
+    } catch (_) { return ''; }
   }
   function errorText(error) {
     return errorHints.get(error) || (allowedErrors.has(error) ? error : ERRORS.storage);
@@ -89,6 +95,7 @@
     apiKey.value = '';
     clearApiKey.checked = false;
     lastOrigin = origin();
+    lastBaseURL = normalizedBaseURL();
     savedKeyOrigin = result.hasApiKey ? lastOrigin : '';
     apiKey.placeholder = result.hasApiKey ? '留空沿用已保存的密钥' : '粘贴服务商提供的密钥';
     keyState.textContent = result.hasApiKey ? '已保存。更换密钥时再填写。' : '';
@@ -119,7 +126,10 @@
       keyState.textContent = nextOrigin === savedKeyOrigin ? '已保存。更换密钥时再填写。' : '服务网站或端口已改变，请重新填写密钥。';
     }
     lastOrigin = nextOrigin;
-    invalidateModels();
+    const nextBaseURL = normalizedBaseURL();
+    if (!nextBaseURL || nextBaseURL !== lastBaseURL) invalidateModels();
+    else setStatus('配置已修改，尚未保存。');
+    lastBaseURL = nextBaseURL;
   });
   apiKey.addEventListener('input', () => {
     keyState.textContent = apiKey.value ? '将使用新密钥，保存后替换旧密钥。' : origin() === savedKeyOrigin ? '已保存。更换密钥时再填写。' : '';
