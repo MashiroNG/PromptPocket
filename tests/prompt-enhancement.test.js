@@ -1,7 +1,23 @@
 const assert = require('node:assert/strict');
+const { ReadableStream } = require('node:stream/web');
 const {
   normalizeConfig, serviceDetails, createMessageHandler, ERRORS, MAX_TEXT, MAX_RESULT
 } = require('../src/shared/prompt-enhancement.js');
+
+class Response {
+  constructor(body, { status = 200, headers = {} } = {}) {
+    this.status = status;
+    this.ok = status >= 200 && status < 300;
+    const fields = new Map(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
+    this.headers = { get: name => fields.get(name.toLowerCase()) ?? null };
+    this.body = typeof body === 'string' ? new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(body));
+        controller.close();
+      }
+    }) : body;
+  }
+}
 
 const config = (changes = {}) => ({ baseURL: 'https://api.example.com/v1', model: 'test-model', authMode: 'bearer', ...changes });
 const panel = { id: 'test', url: 'chrome-extension://test/src/sidepanel/sidepanel.html', tab: { id: 99 } };

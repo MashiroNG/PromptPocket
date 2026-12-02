@@ -30,7 +30,7 @@ function Resolve-NodeCommand {
 
   $envNode = $env:PROMPTPOCKET_NODE
   if ($envNode -and (Test-Path $envNode)) {
-    return $envNode
+    return (Resolve-Path -LiteralPath $envNode).ProviderPath
   }
 
   $userNode = Join-Path $env:LOCALAPPDATA 'Programs\nodejs\node.exe'
@@ -73,22 +73,6 @@ if (-not $gitCommand) {
   $git = $gitCommand.Source
 }
 
-Write-Step 'Read and validate version'
-$manifest = Get-Content -Raw -Encoding UTF8 'manifest.json' | ConvertFrom-Json
-if (-not $Version) {
-  $Version = $manifest.version
-}
-if ($Version -notmatch '^\d+\.\d+\.\d+$') {
-  throw "Version must use x.y.z format. Current value: $Version"
-}
-if ($manifest.version -ne $Version -or $manifest.version_name -ne $Version) {
-  throw "manifest.json version mismatch: version=$($manifest.version), version_name=$($manifest.version_name), target=$Version"
-}
-$tag = "v$Version"
-$zipName = "PromptPocket-v$Version.zip"
-$zipPath = Join-Path $root $zipName
-Write-Host "Version: $Version"
-
 Write-Step 'Check working tree'
 $status = & $git status --porcelain
 if ($LASTEXITCODE -ne 0) {
@@ -98,45 +82,66 @@ if ($status) {
   throw "Working tree has uncommitted changes. Commit them before releasing.`n$status"
 }
 
-Write-Step 'Check JavaScript syntax'
-$jsFiles = @(
-  'src/background.js',
-  'src/shared/sidepanel-logic.js',
-  'src/content.js',
-  'src/sidepanel/sidepanel-runtime.js',
-  'src/sidepanel/sidepanel.js',
-  'src/save-selection/save-selection-theme.js',
-  'src/save-selection/save-selection.js'
-)
-foreach ($file in $jsFiles) {
-  if (-not (Test-Path $file)) {
-    throw "Missing file: $file"
+Write-Step 'Archive HEAD for verification'
+$commit = & $git rev-parse --verify HEAD
+if ($LASTEXITCODE -ne 0) {
+  throw 'Unable to resolve Git HEAD.'
+}
+$temp = Join-Path $root ([IO.Path]::GetRandomFileName())
+New-Item -ItemType Directory -Path $temp | Out-Null
+try {
+  $archivePath = Join-Path $temp 'release.zip'
+  $snapshot = Join-Path $temp 'snapshot'
+  Invoke-Checked -FilePath $git -Arguments @('archive', '--format=zip', "--output=$archivePath", $commit)
+  Expand-Archive -LiteralPath $archivePath -DestinationPath $snapshot
+
+  Write-Step 'Read and validate archived version'
+  $manifest = Get-Content -Raw -Encoding UTF8 (Join-Path $snapshot 'manifest.json') | ConvertFrom-Json
+  if (-not $Version) {
+    $Version = $manifest.version
   }
-  Invoke-Checked -FilePath $node -Arguments @('--check', $file)
-}
+  if ($Version -notmatch '^\d+\.\d+\.\d+$') {
+    throw "Version must use x.y.z format. Current value: $Version"
+  }
+  if ($manifest.version -ne $Version -or $manifest.version_name -ne $Version) {
+    throw "manifest.json version mismatch: version=$($manifest.version), version_name=$($manifest.version_name), target=$Version"
+  }
+  $tag = "v$Version"
+  $zipName = "PromptPocket-v$Version.zip"
+  $zipPath = Join-Path $root $zipName
+  Write-Host "Version: $Version"
 
-Write-Step 'Validate Git tag'
-$existingLocalTag = & $git tag --list $tag
-if ($existingLocalTag) {
-  throw "Local tag already exists: $tag"
-}
-$existingRemoteTag = & $git ls-remote --tags origin $tag
-if ($existingRemoteTag) {
-  throw "Remote tag already exists: $tag"
-}
+  Write-Step 'Verify archived snapshot'
+  Push-Location -LiteralPath $snapshot
+  try {
+    Invoke-Checked -FilePath $node -Arguments @('tests/run.js')
+  } finally {
+    Pop-Location
+  }
 
-Write-Step 'Create release zip'
-if (Test-Path $zipPath) {
-  Remove-Item -LiteralPath $zipPath -Force
-}
-Invoke-Checked -FilePath $git -Arguments @('archive', '--format=zip', "--output=$zipPath", 'HEAD')
-if (-not (Test-Path $zipPath)) {
-  throw "Zip was not created: $zipName"
+  Write-Step 'Validate Git tag'
+  $existingLocalTag = Invoke-Checked -FilePath $git -Arguments @('tag', '--list', $tag)
+  if ($existingLocalTag) {
+    throw "Local tag already exists: $tag"
+  }
+  $existingRemoteTag = Invoke-Checked -FilePath $git -Arguments @('ls-remote', '--tags', 'origin', $tag)
+  if ($existingRemoteTag) {
+    throw "Remote tag already exists: $tag"
+  }
+
+  Write-Step 'Keep verified release zip'
+  if ([IO.File]::Exists($zipPath)) {
+    [IO.File]::Replace($archivePath, $zipPath, (Join-Path $temp 'previous.zip'))
+  } else {
+    [IO.File]::Move($archivePath, $zipPath)
+  }
+} finally {
+  Remove-Item -LiteralPath $temp -Recurse -Force
 }
 Write-Host "Created: $zipName"
 
 Write-Step 'Create Git tag'
-Invoke-Checked -FilePath $git -Arguments @('tag', '-a', $tag, '-m', "PromptPocket $tag")
+Invoke-Checked -FilePath $git -Arguments @('tag', '-a', $tag, '-m', "PromptPocket $tag", $commit)
 
 if (-not $SkipPush) {
   Write-Step 'Push branch and tag'
