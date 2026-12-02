@@ -1,17 +1,32 @@
 let currentDraft = null;
 let folders = [];
-const DEFAULT_FOLDER_NAME = '收件箱';
-const isEmbeddedSavePage = new URLSearchParams(location.search).get('embedded') === '1';
+const pageParams = new URLSearchParams(location.search);
+const draftIdFromUrl = pageParams.get('draft');
+const isEmbeddedSavePage = pageParams.get('embedded') === '1' && window.parent !== window;
+const saveButton = document.getElementById('saveBtn');
+const newFolderButton = document.getElementById('newFolderBtn');
+let closing = false;
 
-function closeSavePage() {
-  if (isEmbeddedSavePage && window.parent !== window) {
+async function closeSavePage(action) {
+  if (closing) return;
+  closing = true;
+  saveButton.disabled = true;
+  const draftId = currentDraft?.id || draftIdFromUrl;
+  if (action === 'cancel' && draftId && (!isEmbeddedSavePage || draftIdFromUrl === null)) {
+    await sendFolderMessage({ action: 'discardSaveSelectionDraft', draftId }).catch(() => {});
+  }
+  if (isEmbeddedSavePage) {
     window.parent.postMessage({
       source: 'promptpocket-save-selection',
-      action: 'close'
+      action: draftIdFromUrl === null ? 'close' : action
     }, '*');
     return;
   }
   window.close();
+}
+
+function cancelSavePage() {
+  closeSavePage('cancel');
 }
 
 function sendFolderMessage(message, defaultError) {
@@ -40,38 +55,40 @@ function formatStorageError(error) {
 }
 
 async function loadDraft() {
-  const [data, folderState] = await Promise.all([
-    chrome.storage.local.get({ pendingPromptSave: null }),
+  const request = { action: 'getSaveSelectionDraft' };
+  if (draftIdFromUrl !== null) request.draftId = draftIdFromUrl;
+  const draftRequest = sendFolderMessage(request, '读取选中内容失败。').then(({ draft }) => {
+    currentDraft = draft;
+  });
+  const [, folderState] = await Promise.all([
+    draftRequest,
     sendFolderMessage({ action: 'getFolders' })
   ]);
-  const { pendingPromptSave } = data;
+  if (closing) return;
   folders = Array.isArray(folderState.folders) ? folderState.folders : [];
-  currentDraft = pendingPromptSave || {};
   renderFolderOptions();
   document.getElementById('promptTitle').value = currentDraft.title || '';
   document.getElementById('promptText').value = currentDraft.text || '';
   document.getElementById('promptPinned').checked = !!currentDraft.pinned;
   updateCharacterCounts();
   document.getElementById('promptTitle').focus();
+  newFolderButton.disabled = false;
+  saveButton.disabled = false;
 }
 
-function renderFolderOptions() {
+function renderFolderOptions(folderId = currentDraft.folderId) {
   const select = document.getElementById('folderSelect');
   select.innerHTML = '';
 
-  const safeFolders = folders.length > 0
-    ? folders
-    : [{ id: '', name: DEFAULT_FOLDER_NAME, prompts: [] }];
-
-  for (const folder of safeFolders) {
+  for (const folder of folders) {
     const option = document.createElement('option');
     option.value = folder.id || '';
     option.textContent = folder.name || '未命名文件夹';
     select.appendChild(option);
   }
 
-  const inbox = safeFolders.find(folder => folder.name === DEFAULT_FOLDER_NAME) || safeFolders[0];
-  select.value = currentDraft.folderId || (inbox && inbox.id) || '';
+  const fallback = PromptPocketPromptLibrary.findInbox(folders) || folders[0];
+  select.value = folders.some(folder => folder.id === folderId) ? folderId : fallback?.id || '';
 }
 
 function openNewFolderRow() {
@@ -107,6 +124,7 @@ async function addFolder() {
 }
 
 async function saveDraft() {
+  if (!currentDraft || saveButton.disabled) return;
   const title = document.getElementById('promptTitle').value.trim();
   const text = document.getElementById('promptText').value.trim();
   const pinned = document.getElementById('promptPinned').checked;
@@ -125,20 +143,34 @@ async function saveDraft() {
     folderId
   };
 
-  sendFolderMessage(
-    { action: 'savePromptDraft', draft },
-    '保存失败。'
-  )
-    .then(closeSavePage)
-    .catch((error) => showError(error.message || '保存失败。'));
+  saveButton.disabled = true;
+  showError('');
+  try {
+    await sendFolderMessage({ action: 'savePromptDraft', draft }, '保存失败。');
+    closeSavePage('close');
+  } catch (error) {
+    if (closing) return;
+    showError(error.message || '保存失败。');
+    try {
+      const latest = await sendFolderMessage({ action: 'getFolders' });
+      if (closing) return;
+      folders = latest.folders;
+      renderFolderOptions(document.getElementById('folderSelect').value);
+    } catch (refreshError) {
+      // Keep the save error and the user's edits if refreshing also fails.
+    }
+    saveButton.disabled = false;
+  }
 }
 
-document.getElementById('saveBtn').addEventListener('click', saveDraft);
-document.getElementById('cancelBtn').addEventListener('click', closeSavePage);
-document.getElementById('closeBtn').addEventListener('click', closeSavePage);
+saveButton.disabled = true;
+newFolderButton.disabled = true;
+saveButton.addEventListener('click', saveDraft);
+document.getElementById('cancelBtn').addEventListener('click', cancelSavePage);
+document.getElementById('closeBtn').addEventListener('click', cancelSavePage);
 document.getElementById('promptTitle').addEventListener('input', updateCharacterCounts);
 document.getElementById('promptText').addEventListener('input', updateCharacterCounts);
-document.getElementById('newFolderBtn').addEventListener('click', openNewFolderRow);
+newFolderButton.addEventListener('click', openNewFolderRow);
 document.getElementById('confirmFolderBtn').addEventListener('click', () => {
   addFolder().catch((error) => showError(error.message || '新建文件夹失败。'));
 });
@@ -151,7 +183,7 @@ document.getElementById('newFolderName').addEventListener('keydown', (event) => 
 });
 document.addEventListener('keydown', (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') saveDraft();
-  if (event.key === 'Escape') closeSavePage();
+  if (event.key === 'Escape') cancelSavePage();
 });
 
 loadDraft().catch((error) => showError(error.message || '读取选中内容失败。'));

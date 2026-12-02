@@ -23,6 +23,7 @@ async function run() {
         onInstalled: event(), onConnect: event(), onMessage
       },
       sidePanel: { onOpened, onClosed },
+      windows: { onRemoved: event() },
       storage: {
         local: { get: async () => ({}), set: async () => {} },
         session: { get: async () => session, set: async values => Object.assign(session, values), setAccessLevel: async () => {} },

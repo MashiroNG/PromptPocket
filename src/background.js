@@ -15,18 +15,19 @@ const AI_MENU_ROOT = 'ai_selection_root';
 const SAVE_SELECTION_ID = 'rcp_save_selection';
 const PINNED_PROMPT_PREFIX = 'pin_prompt_';
 const PROMPT_PREFIX = 'prompt_';
-const DEFAULT_FOLDER_NAME = '收件箱';
 const MAX_FOLDERS = 25;
 const MAX_PROMPTS_PER_FOLDER = 30;
 const MAX_PINNED_PROMPTS = 12;
 const SAVE_POPUP_WIDTH = 640;
 const SAVE_POPUP_HEIGHT = 650;
+const SAVE_PAGE_PATH = 'src/save-selection/save-selection.html';
+const SAVE_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+const BACKUP_SOURCES = new Set(['import', 'cleanup', 'restore']);
 
 const rawStorage = {
   getAll: () => chrome.storage.local.get(null),
   get: keys => chrome.storage.local.get(keys),
-  set: changes => chrome.storage.local.set(changes),
-  remove: keys => chrome.storage.local.remove(keys)
+  set: changes => chrome.storage.local.set(changes)
 };
 
 const storageMigrator = PromptPocketStorageMigrations.createStorageMigrator({
@@ -35,6 +36,7 @@ const storageMigrator = PromptPocketStorageMigrations.createStorageMigrator({
     set: rawStorage.set
   },
   sanitizeFolders: folders => PromptPocketPromptLibrary.sanitizeFolders(folders),
+  createDefaultFolder: () => PromptPocketPromptLibrary.createInbox(createId),
   isSafeId: id => PromptPocketPromptLibrary.isSafeId(id)
 });
 
@@ -54,26 +56,61 @@ const migratedStorage = {
   set: async (changes) => {
     await ensureStorageMigrated();
     return rawStorage.set(changes);
-  },
-  remove: async (keys) => {
-    await ensureStorageMigrated();
-    return rawStorage.remove(keys);
   }
 };
 
-const folderStore = promptPocketFolderStore.createFolderStore({
-  readState: async () => {
-    const saved = await migratedStorage.get({ folders: [], foldersRevision: 0 });
-    return { folders: saved.folders, revision: saved.foldersRevision };
-  },
-  writeState: async ({ folders, revision }) => {
-    try {
-      await migratedStorage.set({ folders, foldersRevision: revision });
-    } catch (error) {
-      throw new Error(formatStorageError(error));
+async function readStoredFolderState() {
+  const saved = await migratedStorage.get({ folders: [], foldersRevision: 0 });
+  return { folders: saved.folders, revision: saved.foldersRevision };
+}
+
+async function writeFolderState({ folders, revision }, changes = {}) {
+  try {
+    await migratedStorage.set({ ...changes, folders, foldersRevision: revision });
+  } catch (error) {
+    if (Object.hasOwn(changes, 'promptBackups')) {
+      throw new Error(`操作前的本地备份未保存，提示词数据未修改：${error.message || error}`);
     }
+    throw new Error(formatStorageError(error));
   }
+}
+
+const folderStore = promptPocketFolderStore.createFolderStore({
+  readState: readStoredFolderState,
+  writeState: state => writeFolderState(state)
 });
+
+async function addStoredBackup(folders, source) {
+  const { promptBackups } = await migratedStorage.get({ promptBackups: [] });
+  return PromptPocketPromptLibrary.addPromptBackup(promptBackups, folders, source).backups;
+}
+
+function commitFolders({ folders, expectedRevision, backupSource }) {
+  if (!Array.isArray(folders) || folders.length === 0) {
+    folders = [PromptPocketPromptLibrary.createInbox(createId)];
+  }
+  if (backupSource === undefined) return folderStore.commitSnapshot(folders, expectedRevision);
+  if (!BACKUP_SOURCES.has(backupSource)) throw new Error('无效的备份来源');
+  return folderStore.commitSnapshot(folders, expectedRevision, async (state, current) => {
+    const promptBackups = await addStoredBackup(current.folders, backupSource);
+    await writeFolderState(state, { promptBackups });
+  });
+}
+
+function updateStoredBackups(message) {
+  return folderStore.runExclusive(async () => {
+    let backups;
+    if (message.action === 'createPromptBackup') {
+      const { folders } = await readStoredFolderState();
+      backups = await addStoredBackup(folders, 'manual');
+    } else {
+      const { promptBackups } = await migratedStorage.get({ promptBackups: [] });
+      backups = PromptPocketPromptLibrary.deletePromptBackup(promptBackups, message.backupId);
+    }
+    await migratedStorage.set({ promptBackups: backups });
+    return { success: true, backups };
+  });
+}
 
 async function getFolderState() {
   return folderStore.read();
@@ -105,7 +142,7 @@ function formatStorageError(error) {
 }
 
 function createId() {
-  if (self.crypto && self.crypto.randomUUID) return self.crypto.randomUUID();
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
   return 'id_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
 }
 
@@ -119,17 +156,12 @@ function makePromptTitle(text) {
   return normalized.length > 32 ? normalized.slice(0, 32) + '...' : normalized;
 }
 
-function nowIso() {
-  return new Date().toISOString();
-}
-
 function getOrCreateInbox(folders) {
-  let inbox = folders.find(f => f && (f.name === DEFAULT_FOLDER_NAME || f.name === 'Inbox'));
+  let inbox = PromptPocketPromptLibrary.findInbox(folders);
   if (!inbox) {
-    inbox = { id: createId(), name: DEFAULT_FOLDER_NAME, prompts: [] };
+    inbox = PromptPocketPromptLibrary.createInbox(createId);
     folders.unshift(inbox);
   }
-  inbox.prompts = Array.isArray(inbox.prompts) ? inbox.prompts : [];
   return inbox;
 }
 
@@ -146,40 +178,88 @@ function applyPopupCenterFromGeometry(popupOptions, geometry) {
   return true;
 }
 
-async function prepareSaveSelectionDraft(selectionText, tab) {
+function readSaveDrafts() {
+  return migratedStorage.get({ saveSelectionDrafts: {}, pendingPromptSave: null, sidepanelTheme: 'light' });
+}
+
+function getSaveDraft(saved, draftId = saved.pendingPromptSave?.id) {
+  if (!PromptPocketPromptLibrary.isSafeId(draftId)) return null;
+  if (Object.hasOwn(saved.saveSelectionDrafts, draftId)) {
+    const entry = saved.saveSelectionDrafts[draftId];
+    return entry.expiresAt > Date.now() ? entry : null;
+  }
+  const draft = saved.pendingPromptSave;
+  if (draft?.id !== draftId) return null;
+  const expiresAt = Date.parse(draft.timestamp) + SAVE_DRAFT_TTL_MS;
+  return expiresAt > Date.now() ? { draft, expiresAt } : null;
+}
+
+function discardSaveDraft(draftId) {
+  return folderStore.runExclusive(async () => {
+    if (!PromptPocketPromptLibrary.isSafeId(draftId)) return;
+    const saved = await readSaveDrafts();
+    if (!getSaveDraft(saved, draftId)?.draft) return;
+    delete saved.saveSelectionDrafts[draftId];
+    const changes = { saveSelectionDrafts: saved.saveSelectionDrafts };
+    if (saved.pendingPromptSave?.id === draftId) changes.pendingPromptSave = null;
+    await migratedStorage.set(changes);
+  });
+}
+
+async function prepareSaveSelectionDraft(selectionText, tab, isolated = true) {
   const text = normalizePromptText(selectionText);
   if (!text) {
     showToast('没有可保存的选中文本');
     return null;
   }
 
-  try {
-    await migratedStorage.set({
-      pendingPromptSave: {
-        id: createId(),
-        title: makePromptTitle(text),
-        text,
-        sourceUrl: tab && tab.url || '',
-        sourceTitle: tab && tab.title || '',
-        timestamp: new Date().toISOString()
-      }
-    });
-  } catch (error) {
-    throw new Error(formatStorageError(error));
-  }
-
-  const { sidepanelTheme } = await migratedStorage.get({ sidepanelTheme: 'light' });
-  return {
-    theme: sidepanelTheme === 'dark' ? 'dark' : 'light'
-  };
+  return folderStore.runExclusive(async () => {
+    const saved = await readSaveDrafts();
+    const now = Date.now();
+    const draftId = createId();
+    const draft = {
+      id: draftId,
+      title: makePromptTitle(text),
+      text,
+      sourceUrl: tab?.url || '',
+      sourceTitle: tab?.title || '',
+      timestamp: new Date(now).toISOString()
+    };
+    const saveSelectionDrafts = Object.fromEntries(Object.entries(saved.saveSelectionDrafts).filter(
+      ([, entry]) => entry.expiresAt > now
+    ));
+    saveSelectionDrafts[draftId] = { draft, expiresAt: now + SAVE_DRAFT_TTL_MS };
+    const changes = { saveSelectionDrafts };
+    if (!isolated) changes.pendingPromptSave = draft;
+    else if (saved.pendingPromptSave && !getSaveDraft(saved)) changes.pendingPromptSave = null;
+    try {
+      await migratedStorage.set(changes);
+    } catch (error) {
+      throw new Error(formatStorageError(error));
+    }
+    return { draftId, theme: saved.sidepanelTheme === 'dark' ? 'dark' : 'light' };
+  });
 }
+
+async function discardClosedSavePopup(windowId) {
+  const key = `saveSelectionPopup:${windowId}`;
+  const saved = await chrome.storage.session.get(key);
+  if (!saved[key]) return;
+  await discardSaveDraft(saved[key]);
+  await chrome.storage.session.remove(key);
+}
+
+chrome.windows.onRemoved.addListener(windowId => discardClosedSavePopup(windowId).catch(error => {
+  console.warn('PromptPocket save popup cleanup failed:', error);
+}));
 
 async function openSaveSelectionWindow(selectionText, tab, geometry) {
   const prepared = await prepareSaveSelectionDraft(selectionText, tab);
   if (!prepared) return false;
 
-  const popupUrl = new URL(chrome.runtime.getURL('src/save-selection/save-selection.html'));
+  const popupUrl = new URL(chrome.runtime.getURL(SAVE_PAGE_PATH));
   popupUrl.searchParams.set('theme', prepared.theme);
+  popupUrl.searchParams.set('draft', prepared.draftId);
   const popupOptions = {
     url: popupUrl.href,
     type: 'popup',
@@ -199,7 +279,20 @@ async function openSaveSelectionWindow(selectionText, tab, geometry) {
     }
   }
 
-  await chrome.windows.create(popupOptions);
+  let popup;
+  try {
+    popup = await chrome.windows.create(popupOptions);
+  } catch (error) {
+    await discardSaveDraft(prepared.draftId).catch(() => {});
+    throw error;
+  }
+  try {
+    await chrome.storage.session.set({ [`saveSelectionPopup:${popup.id}`]: prepared.draftId });
+    // A quick close can fire onRemoved before the window association is stored.
+    await chrome.windows.get(popup.id).catch(() => discardClosedSavePopup(popup.id));
+  } catch (error) {
+    console.warn('PromptPocket save popup tracking failed:', error);
+  }
   return true;
 }
 
@@ -219,38 +312,41 @@ function openSaveSelectionInTab(selectionText, tab) {
 }
 
 function getFolderForDraft(folders, folderId) {
-  if (folderId) {
-    const folder = folders.find(f => f && f.id === folderId);
-    if (folder) {
-      folder.prompts = Array.isArray(folder.prompts) ? folder.prompts : [];
-      return folder;
-    }
-  }
-  return getOrCreateInbox(folders);
+  if (!folderId) return getOrCreateInbox(folders);
+  const folder = folders.find(item => item.id === folderId);
+  if (!folder) throw new Error('目标文件夹已删除，请重新选择文件夹。');
+  return folder;
 }
 
-async function savePromptDraftToFolder(draft) {
-  const text = normalizePromptText(draft && draft.text);
+function isSaveSelectionPage(sender) {
+  return sender?.url?.split('?')[0] === chrome.runtime.getURL(SAVE_PAGE_PATH);
+}
+
+async function savePromptDraftToFolder(draft, sender) {
+  if (!isSaveSelectionPage(sender)) throw new Error('无法从当前页面保存草稿');
+  const text = normalizePromptText(draft?.text);
   if (!text) throw new Error('提示词内容不能为空');
 
-  await folderStore.mutate((folders) => {
-    const targetFolder = getFolderForDraft(folders, draft && draft.folderId);
-    const createdAt = nowIso();
-    targetFolder.prompts.unshift({
+  await folderStore.mutate(async (folders) => {
+    const saved = await readSaveDrafts();
+    const entry = draft.id && getSaveDraft(saved, draft.id);
+    if (!entry) throw new Error('草稿已失效，请重新选择要保存的文本。');
+    if (!entry.draft) return false;
+
+    const targetFolder = getFolderForDraft(folders, draft.folderId);
+    targetFolder.prompts.unshift(PromptPocketPromptLibrary.createPrompt({
       id: createId(),
       title: String(draft.title || '').trim() || makePromptTitle(text),
       text,
-      timestamp: createdAt,
-      sourceUrl: draft.sourceUrl || '',
-      sourceTitle: draft.sourceTitle || '',
-      pinned: !!draft.pinned,
-      pinnedAt: draft.pinned ? createdAt : '',
-      quickAt: createdAt
-    });
-  });
-
-  await migratedStorage.remove('pendingPromptSave');
-  await buildContextMenu();
+      sourceUrl: entry.draft.sourceUrl || '',
+      sourceTitle: entry.draft.sourceTitle || '',
+      pinned: draft.pinned
+    }));
+    saved.saveSelectionDrafts[draft.id] = { expiresAt: entry.expiresAt };
+    const changes = { saveSelectionDrafts: saved.saveSelectionDrafts };
+    if (saved.pendingPromptSave?.id === draft.id) changes.pendingPromptSave = null;
+    return changes;
+  }, writeFolderState);
 }
 
 function findPromptById(folders, promptId) {
@@ -639,18 +735,11 @@ function debouncedRebuild() {
 
 chrome.runtime.onInstalled.addListener(async () => {
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
-  const state = await getFolderState();
-  if (state.folders.length === 0) {
-    await folderStore.commitSnapshot(
-      [{ id: createId(), name: DEFAULT_FOLDER_NAME, prompts: [] }],
-      state.revision
-    );
-  }
   await buildContextMenu();
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes.folders || changes.quickAccessData || changes.aiTargets || changes.selectionPrompts || changes.aiOnSelectionEnabled))
+  if (area === 'local' && (changes.folders || changes.aiTargets || changes.selectionPrompts || changes.aiOnSelectionEnabled))
     debouncedRebuild();
 });
 
@@ -704,6 +793,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 
 const folderMessageHandler = PromptPocketFolderMessageContract.createFolderMessageHandler({
   folderStore,
+  commitFolders,
   addFolder,
   savePromptDraft: savePromptDraftToFolder,
   onFoldersChanged: debouncedRebuild
@@ -721,16 +811,38 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       .catch(() => sendResponse({ open: false }));
     return true;
   }
+  if (msg.action === 'createPromptBackup' || msg.action === 'deletePromptBackup') {
+    if (sender?.url !== chrome.runtime.getURL('src/sidepanel/sidepanel.html')) return false;
+    updateStoredBackups(msg).then(sendResponse, error => sendResponse({ success: false, error: error.message }));
+    return true;
+  }
+  if (msg.action === 'getSaveSelectionDraft') {
+    if (!isSaveSelectionPage(sender)) return false;
+    readSaveDrafts().then(saved => {
+      const draft = getSaveDraft(saved, msg.draftId)?.draft;
+      sendResponse(draft
+        ? { success: true, draft }
+        : { success: false, error: '草稿已失效，请重新选择要保存的文本。' });
+    }, error => sendResponse({ success: false, error: error.message }));
+    return true;
+  }
+  if (msg.action === 'discardSaveSelectionDraft') {
+    discardSaveDraft(msg.draftId)
+      .then(() => sendResponse({ success: true }), error => sendResponse({ success: false, error: error.message }));
+    return true;
+  }
   if (msg.action === 'openSaveSelection') {
     const tab = sender && sender.tab || null;
-    openSaveSelectionWindow(msg.text || '', tab, msg.geometry).then(() => sendResponse({ success: true })).catch(e => sendResponse({ success: false, error: e.message }));
+    openSaveSelectionWindow(msg.text || '', tab, msg.geometry)
+      .then(success => sendResponse({ success }))
+      .catch(error => sendResponse({ success: false, error: error.message }));
     return true;
   }
   if (msg.action === 'prepareSaveSelection') {
     const tab = sender && sender.tab || null;
-    prepareSaveSelectionDraft(msg.text || '', tab)
+    prepareSaveSelectionDraft(msg.text || '', tab, msg.isolated === true)
       .then(result => sendResponse(result
-        ? { success: true, theme: result.theme }
+        ? { success: true, ...result }
         : { success: false, error: '没有可保存的选中文本' }))
       .catch(e => sendResponse({ success: false, error: e.message }));
     return true;

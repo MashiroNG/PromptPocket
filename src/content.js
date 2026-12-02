@@ -181,10 +181,10 @@ async function openSaveSelectionModal(selectionText) {
   if (!hasRuntimeContext()) throw new Error('插件上下文已失效，请刷新页面后重试');
   const prepared = await PromptPocketRuntimeRequest(
     chrome.runtime,
-    { action: 'prepareSaveSelection', text },
+    { action: 'prepareSaveSelection', text, isolated: true },
     '准备保存提示词失败'
   );
-  PromptPocketSaveSelectionOverlay.open(prepared.theme);
+  PromptPocketSaveSelectionOverlay.open(prepared.theme, prepared.draftId);
   removeFloatButton();
 }
 

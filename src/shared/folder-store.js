@@ -37,18 +37,19 @@
       });
     }
 
-    function mutate(mutator) {
+    function mutate(mutator, persist = writeState) {
       return enqueue(async () => {
         const current = normalizeState(await readState());
         const folders = cloneFolders(current.folders);
         const result = await mutator(folders, current.revision);
+        if (result === false) return { ...current, result };
         const nextState = { folders, revision: current.revision + 1 };
-        await writeState(nextState);
+        await persist(nextState, result);
         return { ...nextState, result };
       });
     }
 
-    function commitSnapshot(nextFolders, expectedRevision) {
+    function commitSnapshot(nextFolders, expectedRevision, persist = writeState) {
       return enqueue(async () => {
         const current = normalizeState(await readState());
         if (current.revision !== expectedRevision) {
@@ -63,12 +64,12 @@
           folders: cloneFolders(Array.isArray(nextFolders) ? nextFolders : []),
           revision: current.revision + 1
         };
-        await writeState(nextState);
+        await persist(nextState, current);
         return { conflict: false, ...nextState };
       });
     }
 
-    return { read, mutate, commitSnapshot };
+    return { read, mutate, commitSnapshot, runExclusive: enqueue };
   }
 
   return { createFolderStore };

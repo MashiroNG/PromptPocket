@@ -102,6 +102,22 @@
     });
   }
 
+  function remapFolderReferences(snapshot, folders, migratedFolders, changes) {
+    function remap(id) {
+      if (typeof id !== 'string' || !id) return id;
+      const index = folders.findIndex(folder => folder?.id === id);
+      return index < 0 ? id : migratedFolders[index].id;
+    }
+
+    const scopeFolderId = remap(snapshot.quickPromptScopeFolderId);
+    if (scopeFolderId !== snapshot.quickPromptScopeFolderId) changes.quickPromptScopeFolderId = scopeFolderId;
+    const draft = snapshot.pendingPromptSave;
+    if (draft) {
+      const folderId = remap(draft.folderId);
+      if (folderId !== draft.folderId) changes.pendingPromptSave = { ...draft, folderId };
+    }
+  }
+
   function createVersionZeroMigration(sanitizeFolders, isSafeId) {
     return function migrateVersionZero(snapshot) {
       const folders = Array.isArray(snapshot.folders) ? snapshot.folders : [];
@@ -120,6 +136,7 @@
       if (foldersChanged) {
         changes.folders = migratedFolders;
         changes.foldersRevision = revision + 1;
+        remapFolderReferences(snapshot, folders, migratedFolders, changes);
       } else if (revisionChanged) {
         changes.foldersRevision = revision;
       }
@@ -238,10 +255,27 @@
     };
   }
 
+  function repairStoredFolders(state, sanitizeFolders, isSafeId, createDefaultFolder) {
+    const snapshot = state.snapshot;
+    const folders = Array.isArray(snapshot.folders) ? snapshot.folders : [];
+    const normalized = sanitizeFolders(folders);
+
+    const revision = normalizeRevision(snapshot.foldersRevision);
+    if (folders.length > 0 && !normalized.changed) {
+      if (revision !== snapshot.foldersRevision) state.changes.foldersRevision = revision;
+      return;
+    }
+    validateSanitizedFolders(folders, normalized.folders, isSafeId);
+    if (!Object.hasOwn(state.changes, 'folders')) state.changes.foldersRevision = revision + 1;
+    state.changes.folders = folders.length ? normalized.folders : [createDefaultFolder()];
+    remapFolderReferences(snapshot, folders, normalized.folders, state.changes);
+  }
+
   function createStorageMigrator({
     storage,
     sanitizeFolders,
     isSafeId,
+    createDefaultFolder,
     currentVersion = CURRENT_STORAGE_SCHEMA_VERSION,
     migrations
   }) {
@@ -251,7 +285,6 @@
     async function migrate() {
       const stored = await storage.getAll();
       const { storedVersion, saved } = getMigrationStart(stored, currentVersion);
-      if (storedVersion === currentVersion) return;
 
       const migrationSteps = getMigrationSteps(migrations, sanitizeFolders, isSafeId);
       const state = { snapshot: saved, changes: {} };
@@ -259,7 +292,20 @@
         const migrate = requireMigration(migrationSteps, version);
         applyMigrationStep(state, version, await migrate(state.snapshot));
       }
-      await storage.set(state.changes);
+      if (createDefaultFolder) {
+        const repair = { snapshot: state.snapshot, changes: { ...state.changes } };
+        repairStoredFolders(repair, sanitizeFolders, isSafeId, createDefaultFolder);
+        if (Object.keys(repair.changes).some(key => repair.changes[key] !== state.changes[key])) {
+          try {
+            await storage.set(repair.changes);
+            return;
+          } catch (error) {
+            // Existing libraries must stay readable so users can export or free storage.
+            if (!/quota/i.test(error?.message || String(error))) throw error;
+          }
+        }
+      }
+      if (Object.keys(state.changes).length) await storage.set(state.changes);
     }
 
     function ensureMigrated() {

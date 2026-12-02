@@ -252,6 +252,10 @@ function titles(entries) {
     promptLibrary.getQuickPromptItems(folders, 'folder', 'f2').map(item => item.title),
     ['置顶', '普通']
   );
+  assert.deepEqual(
+    promptLibrary.getQuickPromptItems(folders, 'folder', 'deleted-folder').map(item => item.title),
+    ['旧快捷', '新快捷']
+  );
 
   const folderWithNewNormalFirst = [{
     id: 'f3',

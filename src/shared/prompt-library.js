@@ -3,6 +3,7 @@
   const DEFAULT_QUICK_SCOPE_MODE = 'all';
   const QUICK_SCOPE_MODES = Object.freeze([DEFAULT_QUICK_SCOPE_MODE, 'pinned', 'folder']);
   const MAX_PROMPT_BACKUPS = 20;
+  const DEFAULT_FOLDER_NAME = '收件箱';
 
   function defaultIdFactory() {
     if (global.crypto && typeof global.crypto.randomUUID === 'function') {
@@ -38,25 +39,40 @@
     return nextId;
   }
 
+  function findInbox(folders) {
+    return folders.find(folder => folder.name === DEFAULT_FOLDER_NAME || folder.name === 'Inbox');
+  }
+
+  function createInbox(idFactory = defaultIdFactory) {
+    return { id: idFactory(), name: DEFAULT_FOLDER_NAME, prompts: [] };
+  }
+
+  function createPrompt({ id, title, text, pinned, sourceUrl = '', sourceTitle = '' }) {
+    const timestamp = new Date().toISOString();
+    return {
+      id, title, text, sourceUrl, sourceTitle, pinned: !!pinned, timestamp,
+      pinnedAt: pinned ? timestamp : '',
+      quickAt: timestamp
+    };
+  }
+
   function normalizePromptForStorage(prompt, usedPromptIds, idFactory = defaultIdFactory) {
     const source = prompt && typeof prompt === 'object' ? prompt : {};
     const originalId = source.id;
     const id = makeSafeId(originalId, usedPromptIds, idFactory);
-    return {
-      value: {
-        ...source,
-        id,
-        title: source.title || '未命名提示词',
-        text: source.text || '',
-        sourceUrl: source.sourceUrl || '',
-        sourceTitle: source.sourceTitle || '',
-        pinned: !!source.pinned,
-        pinnedAt: source.pinned ? (source.pinnedAt || source.timestamp || new Date().toISOString()) : '',
-        quickAt: source.quickAt || '',
-        timestamp: source.timestamp || new Date().toISOString()
-      },
-      changed: id !== originalId
+    const value = {
+      ...source,
+      id,
+      title: source.title || '未命名提示词',
+      text: source.text || '',
+      sourceUrl: source.sourceUrl || '',
+      sourceTitle: source.sourceTitle || '',
+      pinned: !!source.pinned,
+      pinnedAt: source.pinned ? (source.pinnedAt || source.timestamp || new Date().toISOString()) : '',
+      quickAt: source.quickAt || '',
+      timestamp: source.timestamp || new Date().toISOString()
     };
+    return { value, changed: Object.keys(value).some(key => !Object.is(value[key], source[key])) };
   }
 
   function sanitizeFolders(folderList, idFactory = defaultIdFactory) {
@@ -67,7 +83,7 @@
       const source = folder && typeof folder === 'object' ? folder : {};
       const originalFolderId = source.id;
       const folderId = makeSafeId(originalFolderId, usedFolderIds, idFactory);
-      if (folderId !== originalFolderId) changed = true;
+      if (folderId !== originalFolderId || !source.name || !Array.isArray(source.prompts)) changed = true;
       const prompts = Array.isArray(source.prompts) ? source.prompts.map((prompt) => {
         const normalized = normalizePromptForStorage(prompt, usedPromptIds, idFactory);
         if (normalized.changed) changed = true;
@@ -110,11 +126,18 @@
     };
   }
 
-  function normalizePromptBackups(backups, options = {}) {
-    const maxBackups = Number.isSafeInteger(options.maxBackups) && options.maxBackups > 0
+  function getBackupLimit(options) {
+    return Number.isSafeInteger(options.maxBackups) && options.maxBackups > 0
       ? options.maxBackups
       : MAX_PROMPT_BACKUPS;
-    return (Array.isArray(backups) ? backups : [])
+  }
+
+  function compareBackupTime(a, b) {
+    return Date.parse(b.createdAt) - Date.parse(a.createdAt);
+  }
+
+  function normalizePromptBackups(backups, options = {}) {
+    const normalized = (Array.isArray(backups) ? backups : [])
       .filter(backup => (
         backup &&
         typeof backup === 'object' &&
@@ -132,14 +155,16 @@
           promptCount: countPromptsInFolders(folders),
           folders
         };
-      })
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-      .slice(0, maxBackups);
+      });
+    const limit = getBackupLimit(options);
+    if (normalized.length <= limit) return normalized;
+    return normalized.sort(compareBackupTime).slice(0, limit);
   }
 
   function addPromptBackup(backups, folderList, source, options = {}) {
     const backup = createPromptBackup(folderList, source, options);
-    const next = normalizePromptBackups([backup, ...(Array.isArray(backups) ? backups : [])], options);
+    const previous = normalizePromptBackups(backups, options).slice(0, getBackupLimit(options) - 1);
+    const next = [backup, ...previous];
     return { backup, backups: next };
   }
 
@@ -300,13 +325,18 @@
     return QUICK_SCOPE_MODES.includes(mode) ? mode : DEFAULT_QUICK_SCOPE_MODE;
   }
 
+  function resolveQuickScopeFolderId(folders, folderId) {
+    return folders.some(folder => folder.id === folderId) ? folderId : folders[0]?.id || '';
+  }
+
   function getQuickPromptItems(folderList, scopeMode, scopeFolderId = '') {
     const safeScopeMode = normalizeQuickScopeMode(scopeMode);
     const items = [];
     const safeFolders = Array.isArray(folderList) ? folderList : [];
+    const selectedFolderId = safeScopeMode === 'folder' ? resolveQuickScopeFolderId(safeFolders, scopeFolderId) : '';
     for (let folderIndex = 0; folderIndex < safeFolders.length; folderIndex += 1) {
       const folder = safeFolders[folderIndex];
-      if (safeScopeMode === 'folder' && folder.id !== scopeFolderId) continue;
+      if (safeScopeMode === 'folder' && folder.id !== selectedFolderId) continue;
       const prompts = safeScopeMode === 'folder'
         ? getPromptDisplayItems(folder.prompts || [])
         : (folder.prompts || []);
@@ -392,6 +422,10 @@
     QUICK_SCOPE_MODES,
     normalizeQuickScopeMode,
     MAX_PROMPT_BACKUPS,
+    findInbox,
+    createInbox,
+    createPrompt,
+    resolveQuickScopeFolderId,
     normalizeSearch,
     getSearchTokens,
     isSafeId,

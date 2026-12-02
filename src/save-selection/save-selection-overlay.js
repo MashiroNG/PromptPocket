@@ -4,28 +4,40 @@ const PromptPocketSaveSelectionOverlay = (() => {
   const MESSAGE_SOURCE = 'promptpocket-save-selection';
   let activeHost = null;
   let activeFrame = null;
+  let activeDraftId = null;
 
   function close() {
     if (!activeHost) return;
     activeHost.remove();
     activeHost = null;
     activeFrame = null;
+    activeDraftId = null;
+  }
+
+  function cancel() {
+    const draftId = activeDraftId;
+    close();
+    if (draftId) {
+      PromptPocketRuntimeRequest(chrome.runtime, { action: 'discardSaveSelectionDraft', draftId }).catch(() => {});
+    }
   }
 
   function onMessage(event) {
     if (!activeFrame) return;
     const data = event.data;
-    if (!data || data.source !== MESSAGE_SOURCE || data.action !== 'close') return;
+    if (!data || data.source !== MESSAGE_SOURCE) return;
     const frameWindow = activeFrame.contentWindow;
-    if (frameWindow && event.source === frameWindow) close();
+    if (!frameWindow || event.source !== frameWindow) return;
+    if (data.action === 'cancel') cancel();
+    if (data.action === 'close') close();
   }
 
   function onKeyDown(event) {
-    if (activeHost && event.key === 'Escape') close();
+    if (activeHost && event.key === 'Escape') cancel();
   }
 
-  function open(theme) {
-    close();
+  function open(theme, draftId) {
+    cancel();
 
     const safeTheme = theme === 'dark' ? 'dark' : 'light';
     const host = document.createElement('div');
@@ -94,17 +106,19 @@ const PromptPocketSaveSelectionOverlay = (() => {
     const frameUrl = new URL(chrome.runtime.getURL('src/save-selection/save-selection.html'));
     frameUrl.searchParams.set('theme', safeTheme);
     frameUrl.searchParams.set('embedded', '1');
+    frameUrl.searchParams.set('draft', draftId);
     frame.src = frameUrl.href;
 
     dialog.appendChild(frame);
     backdrop.appendChild(dialog);
     shadow.append(style, backdrop);
     backdrop.addEventListener('click', event => {
-      if (event.target === backdrop && activeHost === host) close();
+      if (event.target === backdrop && activeHost === host) cancel();
     });
     document.documentElement.appendChild(host);
     activeHost = host;
     activeFrame = frame;
+    activeDraftId = draftId;
   }
 
   function ownsTarget(element) {

@@ -12,6 +12,7 @@
 
   function createFolderMessageHandler({
     folderStore,
+    commitFolders = ({ folders, expectedRevision }) => folderStore.commitSnapshot(folders, expectedRevision),
     addFolder,
     savePromptDraft,
     onFoldersChanged
@@ -23,7 +24,7 @@
     return function handleFolderMessage(message, sender, sendResponse) {
       if (!message || !FOLDER_ACTIONS.has(message.action)) return false;
 
-      Promise.resolve().then(async () => {
+      (async () => {
         if (message.action === 'getFolders') {
           const state = await folderStore.read();
           return {
@@ -34,10 +35,7 @@
         }
 
         if (message.action === 'commitFolders') {
-          const result = await folderStore.commitSnapshot(
-            message.folders,
-            message.expectedRevision
-          );
+          const result = await commitFolders(message);
           if (!result.conflict) notifyFoldersChanged();
           return { success: true, ...result };
         }
@@ -48,9 +46,9 @@
           return { success: true, ...result };
         }
 
-        await savePromptDraft(message.draft);
+        await savePromptDraft(message.draft, sender);
         return { success: true };
-      }).then(
+      })().then(
         sendResponse,
         (error) => sendResponse({
           success: false,

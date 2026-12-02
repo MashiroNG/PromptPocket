@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const promptLibrary = require('../src/shared/prompt-library.js');
 
 async function run() {
   const copy = value => JSON.parse(JSON.stringify(value));
@@ -24,14 +25,21 @@ async function run() {
   const events = [];
   const alerts = [];
   const scopeWrites = [];
+  const panelBackupWrites = [];
   const quickScope = { quickPromptScopeMode: '__proto__', quickPromptScopeFolderId: 42 };
   let conflictingFolders;
-  let holdBackupWrites = false;
-  let pendingBackupWrite;
+  let pendingCommit;
+  let storageChanged;
   let id = 0;
   class FixedDate extends Date {
     constructor(...args) { super(...(args.length ? args : [2026, 11, 2, 3, 4, 5])); }
   }
+  const addBackup = source => {
+    promptBackups = promptLibrary.addPromptBackup(promptBackups, folders, source, {
+      now: () => new FixedDate().toISOString(), idFactory: () => `backup-${++id}`
+    }).backups;
+  };
+  const notifyBackupsChanged = () => storageChanged({ promptBackups: {} }, 'local');
   const nodes = new Map();
   const element = (hidden = false) => {
     const classes = new Set(hidden ? ['hidden'] : []);
@@ -70,7 +78,7 @@ async function run() {
     confirm: () => true, alert: message => alerts.push(message), console: { error() {} },
     chrome: {
       storage: {
-        onChanged: { addListener() {} },
+        onChanged: { addListener(listener) { storageChanged = listener; } },
         local: {
           async get(defaults) {
             if ('quickPromptScopeMode' in defaults) return { ...defaults, ...quickScope };
@@ -83,35 +91,44 @@ async function run() {
               Object.assign(quickScope, values);
               return;
             }
-            const next = values.promptBackups;
-            events.push(['local', next[0].source, copy(next[0].folders)]);
-            if (holdBackupWrites) {
-              try {
-                await new Promise((resolve, reject) => { pendingBackupWrite = { resolve, reject }; });
-              } catch (error) {
-                events.push(['local rejected']);
-                throw error;
-              }
-            }
-            promptBackups = copy(next);
-            if (holdBackupWrites) events.push(['local saved']);
+            if ('promptBackups' in values) panelBackupWrites.push(copy(values));
           }
         }
       },
       runtime: {
         getManifest: () => ({}),
-        sendMessage(message, reply) {
+        async sendMessage(message, reply) {
           if (message.action === 'commitFolders') {
-            events.push(['commit', message.expectedRevision, copy(message.folders)]);
+            const { expectedRevision, backupSource } = message;
+            const proposed = copy(message.folders);
+            events.push(['commit', expectedRevision, proposed, backupSource]);
+            if (backupSource) {
+              const error = await new Promise(resolve => { pendingCommit = resolve; });
+              if (error) {
+                reply({ success: false, error });
+                return;
+              }
+            }
             if (conflictingFolders) {
               folders = conflictingFolders;
               conflictingFolders = undefined;
               revision++;
+            }
+            if (revision !== expectedRevision) {
               reply({ success: true, conflict: true, folders: copy(folders), revision });
               return;
             }
-            folders = copy(message.folders);
+            if (backupSource) addBackup(backupSource);
+            folders = proposed;
             revision++;
+            if (backupSource) notifyBackupsChanged();
+          } else if (message.action === 'createPromptBackup' || message.action === 'deletePromptBackup') {
+            events.push(copy(message));
+            if (message.action === 'createPromptBackup') addBackup('manual');
+            else promptBackups = promptLibrary.deletePromptBackup(promptBackups, message.backupId);
+            notifyBackupsChanged();
+            reply({ success: true, backups: copy(promptBackups) });
+            return;
           }
           reply({ success: true, folders: copy(folders), revision });
         }
@@ -126,16 +143,18 @@ async function run() {
   const clickBackup = (backupAction, backupId) => node('backupList').click({
     target: { closest: () => ({ dataset: { backupAction, backupId } }) }
   });
-  const assertBackupPending = async (source, label, original) => {
+  const assertCommitPending = async (source, label, expectedRevision, original, next) => {
     await settle();
-    assert.ok(pendingBackupWrite, `${source} should start a local backup write`);
+    assert.ok(pendingCommit, `${source} should attempt a backed folder commit`);
     assert.deepEqual(events.splice(0), [
       ['download', `PromptPocket-${label}前备份-2026-12-02-030405.json`, original],
-      ['local', source, original]
-    ], `${source} must not commit while the local backup write is pending`);
-    const write = pendingBackupWrite;
-    pendingBackupWrite = undefined;
-    return write;
+      ['commit', expectedRevision, next, source]
+    ]);
+    node('exportBtn').click();
+    assert.deepEqual(events.pop()[2], original, `${source} must not change the panel snapshot before commit`);
+    const reply = pendingCommit;
+    pendingCommit = undefined;
+    return reply;
   };
   await settle();
   assert.equal(node('quickScopeModeLabel').textContent, '全部提示词', 'invalid old mode falls back to all');
@@ -154,43 +173,72 @@ async function run() {
   assert.equal(node('quickScopeFolderPicker').classList.contains('hidden'), false);
   assert.equal(node('quickScopeFolderLabel').textContent, 'current', 'invalid old folder falls back to the current folder');
   assert.deepEqual(scopeWrites, [{ quickPromptScopeMode: 'folder', quickPromptScopeFolderId: 'current' }]);
-  assert.deepEqual([promptBackups.length, promptBackups.at(-1).id], [20, 'old-2']);
+  node('backupCenter').click();
+  await settle();
+  assert.deepEqual(panelBackupWrites, [], 'normalizing the backup list does not persist it');
+  assert.equal(promptBackups.length, 21);
+  assert.match(node('backupSummary').innerHTML, /<strong>20<\/strong>本地备份/);
+  assert.doesNotMatch(node('backupList').innerHTML, /data-backup-id="old-1"/);
   events.length = 0;
-  holdBackupWrites = true;
 
   node('importFile').change({ target: { files: [{ name: 'import.json', json: JSON.stringify(imported) }] } });
   await settle();
   node('confirmImport').click();
-  const importWrite = await assertBackupPending('import', '导入', folder('current'));
-  importWrite.resolve();
+  const failedImport = await assertCommitPending('import', '导入', 7, folder('current'), imported);
+  failedImport('storage quota');
   await settle();
-  assert.deepEqual(events.splice(0), [['local saved'], ['commit', 7, imported]]);
+  assert.match(alerts.at(-1), /^导入失败：.*storage quota/s);
+  assert.equal(node('modalImport').classList.contains('hidden'), false);
+  assert.equal(node('confirmImport').disabled, false, 'the failed import can be retried without choosing the file again');
+  node('confirmImport').click();
+  const importCommit = await assertCommitPending('import', '导入', 7, folder('current'), imported);
+  importCommit();
+  await settle();
   assert.deepEqual([promptBackups.length, promptBackups.at(-1).id], [20, 'old-3']);
+  assert.ok(node('backupList').innerHTML.includes(`data-backup-id="${promptBackups[0].id}"`),
+    'the backup center refreshes after an automatic backup is persisted');
+
+  node('cleanupData').click();
+  node('cleanupEmpty').click();
+  const failedCleanup = await assertCommitPending('cleanup', '清理', 8, imported, afterEmptyCleanup);
+  failedCleanup('storage quota');
+  await settle();
+  assert.match(alerts.at(-1), /^清理失败[：:].*storage quota/s);
+  assert.equal(promptBackups[0].source, 'import');
+  assert.deepEqual(folders, imported);
+  node('exportBtn').click();
+  assert.deepEqual(events.pop()[2], imported, 'failed cleanup leaves the panel snapshot available for retry');
+  node('rescanCleanup').click();
+  assert.equal(node('cleanupEmpty').disabled, false, 'the failed deletion is still listed');
 
   node('cleanupEmpty').click();
-  const emptyCleanupWrite = await assertBackupPending('cleanup', '清理', imported);
-  emptyCleanupWrite.reject(new Error('storage quota'));
+  const emptyCleanup = await assertCommitPending('cleanup', '清理', 8, imported, afterEmptyCleanup);
+  emptyCleanup();
   await settle();
-  assert.deepEqual(events.splice(0), [['local rejected'], ['commit', 8, afterEmptyCleanup]]);
-  assert.equal(promptBackups[0].source, 'import');
+  assert.equal(node('cleanupEmpty').disabled, true);
+  assert.deepEqual(promptBackups[0].folders, imported);
 
   node('cleanupDuplicates').click();
-  const duplicateCleanupWrite = await assertBackupPending('cleanup', '清理', afterEmptyCleanup);
-  duplicateCleanupWrite.resolve();
+  const duplicateCleanup = await assertCommitPending('cleanup', '清理', 9, afterEmptyCleanup, afterDuplicateCleanup);
+  duplicateCleanup();
   await settle();
-  assert.deepEqual(events.splice(0), [['local saved'], ['commit', 9, afterDuplicateCleanup]]);
+  assert.equal(node('cleanupDuplicates').disabled, true);
   assert.equal(promptBackups[0].source, 'cleanup');
   assert.deepEqual(promptBackups[0].folders, afterEmptyCleanup);
 
   clickBackup('replace', 'old-21');
-  const restoreWrite = await assertBackupPending('restore', '恢复', afterDuplicateCleanup);
-  restoreWrite.resolve();
+  const failedRestore = await assertCommitPending('restore', '恢复', 10, afterDuplicateCleanup, folder('restored'));
+  failedRestore('storage quota');
+  await settle();
+  assert.match(alerts.at(-1), /^恢复失败：.*storage quota/s);
+  assert.equal(node('modalBackupCenter').classList.contains('hidden'), false);
+  clickBackup('replace', 'old-21');
+  const restoreCommit = await assertCommitPending('restore', '恢复', 10, afterDuplicateCleanup, folder('restored'));
+  restoreCommit();
   await settle();
   clickBackup('export', 'old-21');
   node('exportBtn').click();
   assert.deepEqual(events, [
-    ['local saved'],
-    ['commit', 10, folder('restored')],
     ['download', 'PromptPocket-备份-2025-01-21T00-00-00.json', { storageSchemaVersion: 1, folders: folder('restored') }],
     ['download', `PromptPocket-${new FixedDate().toISOString().slice(0, 10)}.json`, folder('restored')]
   ]);
@@ -206,7 +254,7 @@ async function run() {
   assert.deepEqual(alerts, ['数据已在其他窗口更新，请重新操作']);
   assert.equal(node('modalFolder').classList.contains('hidden'), false);
   assert.equal(node('quickScopeFolderLabel').textContent, 'other-window');
-  assert.equal(quickScope.quickPromptScopeFolderId, 'other-window', 'deleted scope folder is replaced in storage');
+  assert.equal(quickScope.quickPromptScopeFolderId, 'current', 'displaying a fallback does not overwrite the saved choice');
   node('exportBtn').click();
   assert.deepEqual(events.at(-1)[2], latest, 'conflict renders the authoritative snapshot, not the rejected edit');
   node('saveFolder').click();
@@ -214,6 +262,20 @@ async function run() {
   assert.deepEqual(events.at(-1).slice(0, 2), ['commit', 12]);
   assert.equal(folders[1].name, 'new folder');
   assert.equal(node('modalFolder').classList.contains('hidden'), true);
+
+  // Manual backups use the latest background state even if the panel has not yet reloaded it.
+  folders = folder('background-latest');
+  node('manualBackup').click();
+  await settle();
+  assert.deepEqual(events.at(-1), { action: 'createPromptBackup' });
+  const manualId = promptBackups[0].id;
+  clickBackup('export', manualId);
+  assert.deepEqual(events.at(-1)[2].folders, folder('background-latest'));
+  clickBackup('delete', manualId);
+  await settle();
+  assert.deepEqual(events.at(-1), { action: 'deletePromptBackup', backupId: manualId });
+  assert.ok(!node('backupList').innerHTML.includes(`data-backup-id="${manualId}"`));
+  assert.deepEqual(panelBackupWrites, [], 'the panel never writes backup storage directly');
   console.log('sidepanel backup tests passed');
 }
 

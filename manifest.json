@@ -41,6 +41,7 @@
         "src/save-selection/save-selection.css",
         "src/save-selection/save-selection.js",
         "src/save-selection/save-selection-theme.js",
+        "src/shared/prompt-library.js",
         "src/shared/runtime-request.js",
         "icons/48.png"
       ],

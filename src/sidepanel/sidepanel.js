@@ -24,7 +24,6 @@ let aiTargets = [];
 let selectionPrompts = [];
 let aiOnSelectionEnabled = true;
 let promptBackups = [];
-const DEFAULT_FOLDER_NAME = '收件箱';
 const PROMPT_BACKUPS_KEY = 'promptBackups';
 
 async function closeSidePanelFromShortcut() {
@@ -61,14 +60,8 @@ async function closeSidePanelFromShortcut() {
 
 async function loadFolders() {
   const response = await sendFolderMessage({ action: 'getFolders' });
-  const normalized = sanitizeFolders(Array.isArray(response.folders) ? response.folders : []);
-  folders = normalized.folders;
+  folders = response.folders;
   foldersRevision = Number.isSafeInteger(response.revision) ? response.revision : 0;
-  if (normalized.changed) await saveFolders();
-  if (folders.length === 0) {
-    folders = [{ id: uuid(), name: DEFAULT_FOLDER_NAME, prompts: [] }];
-    await saveFolders();
-  }
   if (folders.length > 0 && !folders.some(f => f.id === selectedFolderId)) {
     selectedFolderId = folders[0].id;
   }
@@ -83,28 +76,37 @@ async function loadFolders() {
   if (backupModal && !backupModal.classList.contains('hidden')) renderBackupCenter();
 }
 
+async function commitFolders(nextFolders, backupSource) {
+  const expectedRevision = foldersRevision;
+  const message = { action: 'commitFolders', folders: nextFolders, expectedRevision };
+  if (backupSource) {
+    downloadJson(folders, 'PromptPocket-' + getBackupSourceLabel(backupSource) + '备份-' + formatBackupTime() + '.json');
+    message.backupSource = backupSource;
+  }
+  const response = await sendFolderMessage(message);
+  if ((response.conflict || backupSource || nextFolders.length === 0) && response.revision >= foldersRevision) {
+    const latest = PromptPocketSidepanelSaveLogic.reconcileFolderCommit({
+      folders: response.folders,
+      revision: response.revision,
+      selectedFolderId
+    });
+    folders = latest.folders;
+    foldersRevision = latest.revision;
+    selectedFolderId = latest.selectedFolderId;
+    render();
+    if (backupSource === 'cleanup') renderCleanupTool();
+  }
+  if (response.conflict) {
+    alert('数据已在其他窗口更新，请重新操作');
+    return false;
+  }
+  foldersRevision = Math.max(foldersRevision, response.revision);
+  return true;
+}
+
 async function saveFolders() {
   try {
-    const response = await sendFolderMessage({
-      action: 'commitFolders',
-      folders,
-      expectedRevision: foldersRevision
-    });
-    if (response.conflict) {
-      const latest = PromptPocketSidepanelSaveLogic.reconcileFolderCommit({
-        folders: response.folders,
-        revision: response.revision,
-        selectedFolderId
-      });
-      folders = latest.folders;
-      foldersRevision = latest.revision;
-      selectedFolderId = latest.selectedFolderId;
-      render();
-      alert('数据已在其他窗口更新，请重新操作');
-      return false;
-    }
-    foldersRevision = response.revision;
-    return true;
+    return await commitFolders(folders);
   } catch (error) {
     notifyStorageError('保存提示词失败', error);
     throw error;
@@ -515,18 +517,6 @@ async function saveQuickScopeSettings() {
   }
 }
 
-function normalizeQuickScopeFolder() {
-  if (quickPromptScopeMode !== 'folder') return false;
-  if (folders.some(folder => folder.id === quickPromptScopeFolderId)) return false;
-  quickPromptScopeFolderId = folders[0] && folders[0].id || '';
-  return true;
-}
-
-function getQuickScopeFolderLabel() {
-  const folder = folders.find(item => item.id === quickPromptScopeFolderId);
-  return folder && folder.name || '选择文件夹';
-}
-
 function closeQuickScopeMenus() {
   [
     ['quickScopeModePicker', 'quickScopeModeButton', 'quickScopeModeMenu'],
@@ -574,7 +564,7 @@ function renderQuickScopeSettings() {
   const folderMenu = document.getElementById('quickScopeFolderMenu');
   if (!root || !modeLabel || !modeMenu || !folderPicker || !folderLabel || !folderMenu) return;
 
-  const folderChanged = normalizeQuickScopeFolder();
+  const displayedFolderId = promptLibrary.resolveQuickScopeFolderId(folders, quickPromptScopeFolderId);
   const useFolder = quickPromptScopeMode === 'folder';
   root.classList.toggle('with-folder', useFolder);
   modeLabel.textContent = QUICK_SCOPE_LABELS[quickPromptScopeMode];
@@ -582,11 +572,10 @@ function renderQuickScopeSettings() {
   modeMenu.innerHTML = promptLibrary.QUICK_SCOPE_MODES.map(mode => (
     `<button type="button" class="quick-scope-option${mode === quickPromptScopeMode ? ' selected' : ''}" data-quick-scope-mode="${mode}"><span>${escapeHtml(QUICK_SCOPE_LABELS[mode])}</span></button>`
   )).join('');
-  folderLabel.textContent = getQuickScopeFolderLabel();
+  folderLabel.textContent = folders.find(folder => folder.id === displayedFolderId)?.name || '选择文件夹';
   folderMenu.innerHTML = folders.map(folder => (
-    `<button type="button" class="quick-scope-option${folder.id === quickPromptScopeFolderId ? ' selected' : ''}" data-quick-scope-folder="${escapeHtml(folder.id)}"><span>${escapeHtml(folder.name || '未命名文件夹')}</span><span class="count">${(folder.prompts || []).length}</span></button>`
+    `<button type="button" class="quick-scope-option${folder.id === displayedFolderId ? ' selected' : ''}" data-quick-scope-folder="${escapeHtml(folder.id)}"><span>${escapeHtml(folder.name || '未命名文件夹')}</span><span class="count">${(folder.prompts || []).length}</span></button>`
   )).join('');
-  if (folderChanged) saveQuickScopeSettings().catch(() => {});
 }
 
 function renderPrompts() {
@@ -1370,18 +1359,14 @@ function savePromptFromModal() {
       applyPinnedState(p, pinned);
     }
   } else {
-    const createdAt = nowIso();
     folder.prompts = folder.prompts || [];
     const insertIndex = promptLibrary.getPromptInsertIndex(folder.prompts);
-    folder.prompts.splice(insertIndex, 0, {
+    folder.prompts.splice(insertIndex, 0, promptLibrary.createPrompt({
       id: uuid(),
       title,
       text,
-      pinned,
-      pinnedAt: pinned ? createdAt : '',
-      quickAt: createdAt,
-      timestamp: createdAt
-    });
+      pinned
+    }));
   }
   afterFoldersSaved(() => {
     document.getElementById('savePrompt').dataset.editId = '';
@@ -1499,35 +1484,7 @@ function exportToJson() {
 
 async function loadPromptBackups() {
   const saved = await chrome.storage.local.get({ [PROMPT_BACKUPS_KEY]: [] });
-  const normalized = promptLibrary.normalizePromptBackups(saved[PROMPT_BACKUPS_KEY]);
-  promptBackups = normalized;
-  if (JSON.stringify(normalized) !== JSON.stringify(saved[PROMPT_BACKUPS_KEY] || [])) {
-    await savePromptBackups(normalized);
-  }
-}
-
-async function savePromptBackups(nextBackups) {
-  await chrome.storage.local.set({ [PROMPT_BACKUPS_KEY]: nextBackups });
-  promptBackups = nextBackups;
-}
-
-async function createStoredPromptBackup(source) {
-  const result = promptLibrary.addPromptBackup(promptBackups, folders, source, { idFactory: uuid });
-  await savePromptBackups(result.backups);
-  renderBackupCenter();
-}
-
-async function backUpBeforeFolderChange(source) {
-  downloadJson(folders, 'PromptPocket-' + getBackupSourceLabel(source) + '备份-' + formatBackupTime() + '.json');
-  try {
-    await createStoredPromptBackup(source);
-  } catch (error) {
-    console.error(`Failed to store ${source} backup`, error);
-  }
-}
-
-function sanitizeFolders(folderList) {
-  return promptLibrary.sanitizeFolders(folderList, uuid);
+  promptBackups = promptLibrary.normalizePromptBackups(saved[PROMPT_BACKUPS_KEY]);
 }
 
 function normalizeImportedFolders(data) {
@@ -1607,39 +1564,34 @@ function renderCleanupTool() {
   listEl.innerHTML = parts.join('');
 }
 
-async function cleanupEmptyPrompts() {
+async function cleanupPrompts(deletePrompts, label) {
+  try {
+    const nextFolders = folders.map(folder => folder.prompts.some(prompt => deletePrompts.has(prompt))
+      ? { ...folder, prompts: folder.prompts.filter(prompt => !deletePrompts.has(prompt)) }
+      : folder);
+    if (!await commitFolders(nextFolders, 'cleanup')) return;
+    alert('已清理 ' + deletePrompts.size + ' 条' + label + '提示词，并已保存清理前备份。');
+  } catch (error) {
+    notifyStorageError('清理失败', error);
+  }
+}
+
+function cleanupEmptyPrompts() {
   const report = getCleanupReport();
   if (report.empty.length === 0) return;
   if (!confirm('确定删除 ' + report.empty.length + ' 条空内容提示词吗？清理前会自动下载备份。')) return;
-  await backUpBeforeFolderChange('cleanup');
-  const deletePrompts = new Set(report.empty.map(({ prompt }) => prompt));
-  folders.forEach(folder => {
-    folder.prompts = (folder.prompts || []).filter(prompt => !deletePrompts.has(prompt));
-  });
-  afterFoldersSaved(() => {
-    render();
-    renderCleanupTool();
-    alert('已清理 ' + deletePrompts.size + ' 条空内容提示词，并已保存清理前备份。');
-  });
+  return cleanupPrompts(new Set(report.empty.map(({ prompt }) => prompt)), '空内容');
 }
 
-async function cleanupDuplicatePrompts() {
+function cleanupDuplicatePrompts() {
   const report = getCleanupReport();
   if (report.duplicateExtras === 0) return;
   if (!confirm('确定删除 ' + report.duplicateExtras + ' 条重复提示词吗？每组会保留第一条，清理前会自动下载备份。')) return;
-  await backUpBeforeFolderChange('cleanup');
   const deletePrompts = new Set();
   report.duplicateGroups.forEach(group => {
-    group.slice(1).forEach(({ prompt }) => deletePrompts.add(prompt));
+    for (let i = 1; i < group.length; i++) deletePrompts.add(group[i].prompt);
   });
-  folders.forEach(folder => {
-    folder.prompts = (folder.prompts || []).filter(prompt => !deletePrompts.has(prompt));
-  });
-  afterFoldersSaved(() => {
-    render();
-    renderCleanupTool();
-    alert('已清理 ' + deletePrompts.size + ' 条重复提示词，并已保存清理前备份。');
-  });
+  return cleanupPrompts(deletePrompts, '重复');
 }
 
 function getBackupSourceLabel(source) {
@@ -1705,12 +1657,10 @@ function renderBackupCenter() {
 }
 
 async function createManualBackup() {
-  try {
-    await createStoredPromptBackup('manual');
-    alert('已保存当前数据到本地备份。');
-  } catch (error) {
-    alert('备份失败：' + (error.message || error));
-  }
+  const response = await sendFolderMessage({ action: 'createPromptBackup' });
+  promptBackups = response.backups;
+  renderBackupCenter();
+  alert('已保存当前数据到本地备份。');
 }
 
 function getPromptBackupById(backupId) {
@@ -1724,18 +1674,9 @@ async function restorePromptBackup(backupId, mode) {
   const actionLabel = replacing ? '覆盖恢复' : '合并恢复';
   if (!confirm(`确定${actionLabel}这份备份吗？恢复前会自动下载并保存当前数据备份。`)) return;
 
-  await backUpBeforeFolderChange('restore');
   const imported = normalizeImportedFolders(backup.folders);
-  if (replacing) {
-    folders = imported;
-  } else {
-    folders = mergeImportedFolders(folders, imported).folders;
-  }
-  const saved = await saveFolders();
-  if (!saved) return;
-  await loadFolders();
-  await loadPromptBackups();
-  renderBackupCenter();
+  const nextFolders = replacing ? imported : mergeImportedFolders(folders, imported).folders;
+  if (!await commitFolders(nextFolders, 'restore')) return;
   alert(actionLabel + '完成。');
 }
 
@@ -1753,8 +1694,8 @@ async function deletePromptBackup(backupId) {
   const backup = getPromptBackupById(backupId);
   if (!backup) return;
   if (!confirm('确定删除这份本地备份吗？')) return;
-  const nextBackups = promptLibrary.deletePromptBackup(promptBackups, backupId);
-  await savePromptBackups(nextBackups);
+  const response = await sendFolderMessage({ action: 'deletePromptBackup', backupId });
+  promptBackups = response.backups;
   renderBackupCenter();
 }
 
@@ -1764,7 +1705,7 @@ function handleBackupActionClick(event) {
   const backupId = button.dataset.backupId;
   const action = button.dataset.backupAction;
   if (action === 'merge' || action === 'replace') {
-    restorePromptBackup(backupId, action).catch(error => alert('恢复失败：' + (error.message || error)));
+    restorePromptBackup(backupId, action).catch(error => notifyStorageError('恢复失败', error));
     return;
   }
   if (action === 'export') {
@@ -1930,24 +1871,22 @@ function getSelectedImportMode() {
 
 async function importNormalizedFolders(imported, mode = 'merge') {
   try {
-    await backUpBeforeFolderChange('import');
+    let nextFolders;
     let message = '';
     if (mode === 'replace') {
-      folders = imported;
+      nextFolders = imported;
       message = '覆盖导入完成，共载入 ' + imported.length + ' 个文件夹、' + countPromptsInFolders(imported) + ' 条提示词。';
     } else {
       const result = mergeImportedFolders(folders, imported);
-      folders = result.folders;
+      nextFolders = result.folders;
       message = '合并导入完成：新增 ' + result.addedFolders + ' 个文件夹、' + result.addedPrompts + ' 条提示词。';
       if (result.skippedPrompts > 0) message += ' 已跳过 ' + result.skippedPrompts + ' 条重复提示词。';
     }
-    const saved = await saveFolders();
-    if (!saved) return;
+    if (!await commitFolders(nextFolders, 'import')) return;
     closeImportModal();
-    await loadFolders();
     alert(message + '\n已自动保存导入前备份。');
   } catch (err) {
-    alert('导入失败：' + (err.message || err));
+    notifyStorageError('导入失败', err);
   } finally {
     setImportBusy(false);
   }
@@ -2254,8 +2193,8 @@ document.getElementById('quickScopeModeMenu').addEventListener('click', (e) => {
   const option = e.target.closest('[data-quick-scope-mode]');
   if (!option) return;
   quickPromptScopeMode = promptLibrary.normalizeQuickScopeMode(option.dataset.quickScopeMode);
-  if (quickPromptScopeMode === 'folder' && !quickPromptScopeFolderId) {
-    quickPromptScopeFolderId = selectedFolderId || (folders[0] && folders[0].id) || '';
+  if (quickPromptScopeMode === 'folder' && !folders.some(folder => folder.id === quickPromptScopeFolderId)) {
+    quickPromptScopeFolderId = promptLibrary.resolveQuickScopeFolderId(folders, selectedFolderId);
   }
   closeQuickScopeMenus();
   renderQuickScopeSettings();

@@ -40,6 +40,7 @@ function start({ activeTab = normalTab, autoPaste = false, paste, getTab, clipbo
     runtime,
     contextMenus: { onClicked, create: (_item, done) => done(), removeAll: done => done() },
     sidePanel: { onOpened: event(), onClosed: event() },
+    windows: { onRemoved: event() },
     storage: {
       local: {
         get: async defaults => {
