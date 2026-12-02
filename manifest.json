@@ -25,6 +25,7 @@
         "src/shared/prompt-library.js",
         "src/shared/composer-platform.js",
         "src/shared/injection-routing.js",
+        "src/shared/runtime-request.js",
         "src/selection-enhancement.js",
         "src/save-selection/save-selection-overlay.js",
         "src/content.js"
@@ -40,7 +41,7 @@
         "src/save-selection/save-selection.css",
         "src/save-selection/save-selection.js",
         "src/save-selection/save-selection-theme.js",
-        "src/shared/folder-message-contract.js",
+        "src/shared/runtime-request.js",
         "icons/48.png"
       ],
       "matches": ["https://chatgpt.com/*", "https://chat.openai.com/*", "https://gemini.google.com/*"]

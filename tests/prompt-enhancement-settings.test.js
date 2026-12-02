@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const PromptPocketEnhancement = require('../src/shared/prompt-enhancement.js');
+const PromptPocketRuntimeRequest = require('../src/shared/runtime-request.js');
 
 const source = fs.readFileSync(path.join(__dirname, '../src/sidepanel/prompt-enhancement-settings.js'), 'utf8');
 const savedURL = 'https://api.example.test/v1';
@@ -52,7 +53,7 @@ async function setup() {
   const calls = [];
   let inGesture = false;
   vm.runInNewContext(source, {
-    PromptPocketEnhancement, URL, performance: { now: () => 0 },
+    PromptPocketEnhancement, PromptPocketRuntimeRequest, URL, performance: { now: () => 0 },
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
     document: { getElementById, createTextNode: textContent => ({ textContent }), createElement: () => control() },
     chrome: {
@@ -61,17 +62,17 @@ async function setup() {
         calls.push(origins[0]);
         return Promise.resolve(true);
       } },
-      runtime: { async sendMessage(message) {
+      runtime: { sendMessage(message, reply) {
         calls.push(message);
         switch (message.action) {
           case 'getPromptEnhancementConfig':
-            return { success: true, config: { baseURL: savedURL, model: 'saved-model', authMode: 'bearer' }, hasApiKey: true };
+            return reply({ success: true, config: { baseURL: savedURL, model: 'saved-model', authMode: 'bearer' }, hasApiKey: true });
           case 'listPromptEnhancementModels':
-            return { success: true, models: ['saved-model', 'another-model'] };
+            return reply({ success: true, models: ['saved-model', 'another-model'] });
           case 'savePromptEnhancementConfig':
-            return { success: true, config: message.config, hasApiKey: true };
+            return reply({ success: true, config: message.config, hasApiKey: true });
           case 'testPromptEnhancementConfig':
-            return { success: true, model: 'another-model' };
+            return reply({ success: true, model: 'another-model' });
           default: throw new Error(`Unexpected message: ${message.action}`);
         }
       } }

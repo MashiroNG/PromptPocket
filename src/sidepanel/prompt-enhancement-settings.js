@@ -113,10 +113,8 @@
     // Invoke directly inside the user gesture, before awaiting messages or storage.
     return chrome.permissions.request({ origins: [PromptPocketEnhancement.serviceDetails(config).permissionOrigin] });
   }
-  async function send(message) {
-    const result = await chrome.runtime.sendMessage(message);
-    if (!result || !result.success) throw new Error(result && result.error || ERRORS.storage);
-    return result;
+  function send(message) {
+    return PromptPocketRuntimeRequest(chrome.runtime, message, ERRORS.storage);
   }
   baseURL.addEventListener('input', () => {
     const nextOrigin = origin();

@@ -14,12 +14,8 @@ function closeSavePage() {
   window.close();
 }
 
-function sendFolderMessage(message, options) {
-  return PromptPocketFolderMessageContract.sendRuntimeMessage(
-    chrome.runtime,
-    message,
-    options
-  );
+function sendFolderMessage(message, defaultError) {
+  return PromptPocketRuntimeRequest(chrome.runtime, message, defaultError);
 }
 
 function updateCharacterCounts() {
@@ -131,7 +127,7 @@ async function saveDraft() {
 
   sendFolderMessage(
     { action: 'savePromptDraft', draft },
-    { defaultError: '保存失败。' }
+    '保存失败。'
   )
     .then(closeSavePage)
     .catch((error) => showError(error.message || '保存失败。'));

@@ -1,9 +1,7 @@
 const assert = require('node:assert/strict');
 const { createFolderStore } = require('../src/shared/folder-store.js');
-const {
-  sendRuntimeMessage,
-  createFolderMessageHandler
-} = require('../src/shared/folder-message-contract.js');
+const sendRuntimeMessage = require('../src/shared/runtime-request.js');
+const { createFolderMessageHandler } = require('../src/shared/folder-message-contract.js');
 
 function createMemoryState(initialState) {
   let state = structuredClone(initialState);
@@ -211,7 +209,7 @@ async function run() {
       sendRuntimeMessage(
         runtime,
         { action: 'savePromptDraft' },
-        { defaultError: '保存失败。' }
+        '保存失败。'
       ),
       /保存失败。/
     );
@@ -230,7 +228,7 @@ async function run() {
       sendRuntimeMessage(
         runtime,
         { action: 'savePromptDraft' },
-        { defaultError: '保存失败。' }
+        '保存失败。'
       ),
       /保存失败。/
     );

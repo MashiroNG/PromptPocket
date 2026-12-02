@@ -22,6 +22,10 @@ async function run() {
     folderCount: 1, promptCount: 0, folders: folder('restored')
   }));
   const events = [];
+  const alerts = [];
+  const scopeWrites = [];
+  const quickScope = { quickPromptScopeMode: '__proto__', quickPromptScopeFolderId: 42 };
+  let conflictingFolders;
   let holdBackupWrites = false;
   let pendingBackupWrite;
   let id = 0;
@@ -29,20 +33,31 @@ async function run() {
     constructor(...args) { super(...(args.length ? args : [2026, 11, 2, 3, 4, 5])); }
   }
   const nodes = new Map();
-  const element = () => ({
-    dataset: {}, style: { setProperty() {} }, classList: { add() {}, remove() {}, toggle() {}, contains: () => true },
-    appendChild() {}, setAttribute() {}, querySelector: () => null,
-    addEventListener(event, listener) { this[event] = listener; },
-    get innerHTML() { return this.html ?? this.textContent ?? ''; },
-    set innerHTML(value) { this.html = value; }
-  });
+  const element = (hidden = false) => {
+    const classes = new Set(hidden ? ['hidden'] : []);
+    return {
+      dataset: {}, style: { setProperty() {} }, classList: {
+        add: name => classes.add(name), remove: name => classes.delete(name),
+        toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name),
+        contains: name => classes.has(name)
+      },
+      appendChild() {}, setAttribute(name, value) { this[name] = value; }, querySelector: () => null,
+      addEventListener(event, listener) { this[event] = listener; },
+      get innerHTML() { return this.html ?? this.textContent ?? ''; },
+      set innerHTML(value) { this.html = value; }
+    };
+  };
   const node = name => {
-    if (!nodes.has(name)) nodes.set(name, element());
+    if (!nodes.has(name)) nodes.set(name, element(/^modal|^quickScope(?:ModeMenu|FolderMenu|FolderPicker)$/.test(name)));
     return nodes.get(name);
   };
   const document = {
     body: element(), getElementById: node, addEventListener() {}, querySelectorAll: () => [],
-    querySelector: selector => selector === 'input[name="importMode"]:checked' ? { value: 'replace' } : null,
+    querySelector: selector => {
+      if (selector === '.quick-scope-settings') return node('quickScopeSettings');
+      if (selector === 'input[name="importMode"]:checked') return { value: 'replace' };
+      return null;
+    },
     createElement: tag => tag === 'a' ? {
       click() { events.push(['download', this.download, JSON.parse(this.href)]); }
     } : element()
@@ -52,13 +67,23 @@ async function run() {
     Blob: class { constructor([json]) { this.json = json; } },
     URL: { createObjectURL: blob => blob.json, revokeObjectURL() {} },
     FileReader: class { readAsText(file) { this.onload({ target: { result: file.json } }); } },
-    confirm: () => true, alert() {}, console: { error() {} },
+    confirm: () => true, alert: message => alerts.push(message), console: { error() {} },
     chrome: {
       storage: {
         onChanged: { addListener() {} },
         local: {
-          get: async defaults => 'promptBackups' in defaults ? { promptBackups: copy(promptBackups) } : defaults,
-          async set({ promptBackups: next }) {
+          async get(defaults) {
+            if ('quickPromptScopeMode' in defaults) return { ...defaults, ...quickScope };
+            if ('promptBackups' in defaults) return { promptBackups: copy(promptBackups) };
+            return defaults;
+          },
+          async set(values) {
+            if ('quickPromptScopeMode' in values) {
+              scopeWrites.push(copy(values));
+              Object.assign(quickScope, values);
+              return;
+            }
+            const next = values.promptBackups;
             events.push(['local', next[0].source, copy(next[0].folders)]);
             if (holdBackupWrites) {
               try {
@@ -78,6 +103,13 @@ async function run() {
         sendMessage(message, reply) {
           if (message.action === 'commitFolders') {
             events.push(['commit', message.expectedRevision, copy(message.folders)]);
+            if (conflictingFolders) {
+              folders = conflictingFolders;
+              conflictingFolders = undefined;
+              revision++;
+              reply({ success: true, conflict: true, folders: copy(folders), revision });
+              return;
+            }
             folders = copy(message.folders);
             revision++;
           }
@@ -86,8 +118,8 @@ async function run() {
       }
     }
   });
-  for (const file of ['shared/prompt-library.js', 'shared/storage-migrations.js', 'shared/folder-message-contract.js',
-    'sidepanel/sidepanel-runtime.js', 'sidepanel/sidepanel.js']) {
+  for (const file of ['shared/prompt-library.js', 'shared/storage-migrations.js', 'sidepanel/sidepanel-save-logic.js',
+    'shared/runtime-request.js', 'sidepanel/sidepanel-runtime.js', 'sidepanel/sidepanel.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', file), 'utf8'), context, { filename: file });
   }
   const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -106,6 +138,22 @@ async function run() {
     return write;
   };
   await settle();
+  assert.equal(node('quickScopeModeLabel').textContent, '全部提示词', 'invalid old mode falls back to all');
+  assert.equal(node('quickScopeFolderPicker').classList.contains('hidden'), true);
+  assert.deepEqual(scopeWrites, [], 'reading invalid settings does not rewrite them');
+  node('quickScopeModeButton').click({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(node('quickScopeModeButton')['aria-expanded'], 'true');
+  const modeOption = node('quickScopeModeMenu').innerHTML.match(/data-quick-scope-mode="(folder)"><span>指定文件夹<\/span>/);
+  assert.ok(modeOption, 'folder choice is available in the opened sidebar menu');
+  node('quickScopeModeMenu').click({ target: { closest: selector =>
+    selector === '[data-quick-scope-mode]' ? { dataset: { quickScopeMode: modeOption[1] } } : null
+  } });
+  await settle();
+  assert.equal(node('quickScopeModeButton')['aria-expanded'], 'false');
+  assert.equal(node('quickScopeModeLabel').textContent, '指定文件夹');
+  assert.equal(node('quickScopeFolderPicker').classList.contains('hidden'), false);
+  assert.equal(node('quickScopeFolderLabel').textContent, 'current', 'invalid old folder falls back to the current folder');
+  assert.deepEqual(scopeWrites, [{ quickPromptScopeMode: 'folder', quickPromptScopeFolderId: 'current' }]);
   assert.deepEqual([promptBackups.length, promptBackups.at(-1).id], [20, 'old-2']);
   events.length = 0;
   holdBackupWrites = true;
@@ -146,6 +194,26 @@ async function run() {
     ['download', 'PromptPocket-备份-2025-01-21T00-00-00.json', { storageSchemaVersion: 1, folders: folder('restored') }],
     ['download', `PromptPocket-${new FixedDate().toISOString().slice(0, 10)}.json`, folder('restored')]
   ]);
+
+  // A concurrent change replaces the local snapshot; a retry uses its new revision.
+  const latest = folder('other-window');
+  alerts.length = 0;
+  conflictingFolders = latest;
+  node('addFolder').click();
+  node('folderName').value = 'new folder';
+  node('saveFolder').click();
+  await settle();
+  assert.deepEqual(alerts, ['数据已在其他窗口更新，请重新操作']);
+  assert.equal(node('modalFolder').classList.contains('hidden'), false);
+  assert.equal(node('quickScopeFolderLabel').textContent, 'other-window');
+  assert.equal(quickScope.quickPromptScopeFolderId, 'other-window', 'deleted scope folder is replaced in storage');
+  node('exportBtn').click();
+  assert.deepEqual(events.at(-1)[2], latest, 'conflict renders the authoritative snapshot, not the rejected edit');
+  node('saveFolder').click();
+  await settle();
+  assert.deepEqual(events.at(-1).slice(0, 2), ['commit', 12]);
+  assert.equal(folders[1].name, 'new folder');
+  assert.equal(node('modalFolder').classList.contains('hidden'), true);
   console.log('sidepanel backup tests passed');
 }
 

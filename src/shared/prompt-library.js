@@ -1,6 +1,7 @@
 (function attachPromptPocketPromptLibrary(global) {
   const SAFE_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
-  const QUICK_SCOPE_MODES = new Set(['all', 'pinned', 'folder']);
+  const DEFAULT_QUICK_SCOPE_MODE = 'all';
+  const QUICK_SCOPE_MODES = Object.freeze([DEFAULT_QUICK_SCOPE_MODE, 'pinned', 'folder']);
   const MAX_PROMPT_BACKUPS = 20;
 
   function defaultIdFactory() {
@@ -295,8 +296,12 @@
     ));
   }
 
-  function getQuickPromptItems(folderList, scopeMode = 'all', scopeFolderId = '') {
-    const safeScopeMode = QUICK_SCOPE_MODES.has(scopeMode) ? scopeMode : 'all';
+  function normalizeQuickScopeMode(mode) {
+    return QUICK_SCOPE_MODES.includes(mode) ? mode : DEFAULT_QUICK_SCOPE_MODE;
+  }
+
+  function getQuickPromptItems(folderList, scopeMode, scopeFolderId = '') {
+    const safeScopeMode = normalizeQuickScopeMode(scopeMode);
     const items = [];
     const safeFolders = Array.isArray(folderList) ? folderList : [];
     for (let folderIndex = 0; folderIndex < safeFolders.length; folderIndex += 1) {
@@ -383,6 +388,9 @@
   }
 
   const api = {
+    DEFAULT_QUICK_SCOPE_MODE,
+    QUICK_SCOPE_MODES,
+    normalizeQuickScopeMode,
     MAX_PROMPT_BACKUPS,
     normalizeSearch,
     getSearchTokens,

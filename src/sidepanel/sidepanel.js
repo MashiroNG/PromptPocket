@@ -1,5 +1,12 @@
 /* Right-Click Prompt (Local) - side panel. No auth, no cloud. */
 
+const promptLibrary = globalThis.PromptPocketPromptLibrary;
+const QUICK_SCOPE_LABELS = {
+  all: '全部提示词',
+  pinned: '只显示置顶',
+  folder: '指定文件夹'
+};
+
 let folders = [];
 let foldersRevision = 0;
 let selectedFolderId = null;
@@ -7,7 +14,7 @@ let dragState = null;
 let promptSearchQuery = '';
 let promptFolderFilterId = 'all';
 let promptPinnedOnly = false;
-let quickPromptScopeMode = 'all';
+let quickPromptScopeMode = promptLibrary.DEFAULT_QUICK_SCOPE_MODE;
 let quickPromptScopeFolderId = '';
 let pendingImportedFolders = null;
 let pendingImportToken = 0;
@@ -16,12 +23,9 @@ let quickManagerQuery = '';
 let aiTargets = [];
 let selectionPrompts = [];
 let aiOnSelectionEnabled = true;
-let sidepanelTheme = 'light';
 let promptBackups = [];
 const DEFAULT_FOLDER_NAME = '收件箱';
-const QUICK_SCOPE_MODES = new Set(['all', 'pinned', 'folder']);
 const PROMPT_BACKUPS_KEY = 'promptBackups';
-const promptLibrary = globalThis.PromptPocketPromptLibrary;
 
 async function closeSidePanelFromShortcut() {
   if (typeof chrome !== 'undefined' && chrome.sidePanel && typeof chrome.sidePanel.close === 'function') {
@@ -56,10 +60,10 @@ async function closeSidePanelFromShortcut() {
 }
 
 async function loadFolders() {
-  const state = await requestFolderState();
-  const normalized = sanitizeFolders(Array.isArray(state.folders) ? state.folders : []);
+  const response = await sendFolderMessage({ action: 'getFolders' });
+  const normalized = sanitizeFolders(Array.isArray(response.folders) ? response.folders : []);
   folders = normalized.folders;
-  foldersRevision = state.revision;
+  foldersRevision = Number.isSafeInteger(response.revision) ? response.revision : 0;
   if (normalized.changed) await saveFolders();
   if (folders.length === 0) {
     folders = [{ id: uuid(), name: DEFAULT_FOLDER_NAME, prompts: [] }];
@@ -79,6 +83,43 @@ async function loadFolders() {
   if (backupModal && !backupModal.classList.contains('hidden')) renderBackupCenter();
 }
 
+async function saveFolders() {
+  try {
+    const response = await sendFolderMessage({
+      action: 'commitFolders',
+      folders,
+      expectedRevision: foldersRevision
+    });
+    if (response.conflict) {
+      const latest = PromptPocketSidepanelSaveLogic.reconcileFolderCommit({
+        folders: response.folders,
+        revision: response.revision,
+        selectedFolderId
+      });
+      folders = latest.folders;
+      foldersRevision = latest.revision;
+      selectedFolderId = latest.selectedFolderId;
+      render();
+      alert('数据已在其他窗口更新，请重新操作');
+      return false;
+    }
+    foldersRevision = response.revision;
+    return true;
+  } catch (error) {
+    notifyStorageError('保存提示词失败', error);
+    throw error;
+  }
+}
+
+function afterFoldersSaved(onSuccess) {
+  return saveFolders()
+    .then(saved => {
+      if (saved && onSuccess) return onSuccess();
+      return saved;
+    })
+    .catch(() => false);
+}
+
 async function loadAiConfig() {
   const { aiOnSelectionEnabled: enabled, aiTargets: targets, selectionPrompts: prompts } = await chrome.storage.local.get({
     aiOnSelectionEnabled: true,
@@ -91,6 +132,16 @@ async function loadAiConfig() {
   selectionPrompts = normalized.selectionPrompts;
   if (normalized.changed) await saveAiConfig();
   renderAiTab();
+}
+
+async function saveAiConfig() {
+  try {
+    await chrome.storage.local.set({ aiOnSelectionEnabled, aiTargets, selectionPrompts });
+    chrome.runtime.sendMessage({ action: 'rebuildMenu' }).catch(() => {});
+  } catch (error) {
+    notifyStorageError('保存选中文本处理配置失败', error);
+    throw error;
+  }
 }
 
 function render() {
@@ -446,17 +497,29 @@ function openMenuFromTrigger(event, openMenu, menu, focusDirection = 1) {
   return true;
 }
 
+async function loadQuickScopeSettings() {
+  const saved = await chrome.storage.local.get({
+    quickPromptScopeMode: promptLibrary.DEFAULT_QUICK_SCOPE_MODE,
+    quickPromptScopeFolderId: ''
+  });
+  quickPromptScopeMode = promptLibrary.normalizeQuickScopeMode(saved.quickPromptScopeMode);
+  quickPromptScopeFolderId = typeof saved.quickPromptScopeFolderId === 'string' ? saved.quickPromptScopeFolderId : '';
+}
+
+async function saveQuickScopeSettings() {
+  try {
+    await chrome.storage.local.set({ quickPromptScopeMode, quickPromptScopeFolderId });
+  } catch (error) {
+    notifyStorageError('保存快捷范围失败', error);
+    throw error;
+  }
+}
+
 function normalizeQuickScopeFolder() {
   if (quickPromptScopeMode !== 'folder') return false;
   if (folders.some(folder => folder.id === quickPromptScopeFolderId)) return false;
   quickPromptScopeFolderId = folders[0] && folders[0].id || '';
   return true;
-}
-
-function getQuickScopeModeLabel(mode = quickPromptScopeMode) {
-  if (mode === 'pinned') return '只显示置顶';
-  if (mode === 'folder') return '指定文件夹';
-  return '全部提示词';
 }
 
 function getQuickScopeFolderLabel() {
@@ -511,18 +574,13 @@ function renderQuickScopeSettings() {
   const folderMenu = document.getElementById('quickScopeFolderMenu');
   if (!root || !modeLabel || !modeMenu || !folderPicker || !folderLabel || !folderMenu) return;
 
-  if (!QUICK_SCOPE_MODES.has(quickPromptScopeMode)) quickPromptScopeMode = 'all';
   const folderChanged = normalizeQuickScopeFolder();
   const useFolder = quickPromptScopeMode === 'folder';
   root.classList.toggle('with-folder', useFolder);
-  modeLabel.textContent = getQuickScopeModeLabel();
+  modeLabel.textContent = QUICK_SCOPE_LABELS[quickPromptScopeMode];
   folderPicker.classList.toggle('hidden', !useFolder);
-  modeMenu.innerHTML = [
-    { id: 'all', name: '全部提示词' },
-    { id: 'pinned', name: '只显示置顶' },
-    { id: 'folder', name: '指定文件夹' }
-  ].map(option => (
-    `<button type="button" class="quick-scope-option${option.id === quickPromptScopeMode ? ' selected' : ''}" data-quick-scope-mode="${option.id}"><span>${escapeHtml(option.name)}</span></button>`
+  modeMenu.innerHTML = promptLibrary.QUICK_SCOPE_MODES.map(mode => (
+    `<button type="button" class="quick-scope-option${mode === quickPromptScopeMode ? ' selected' : ''}" data-quick-scope-mode="${mode}"><span>${escapeHtml(QUICK_SCOPE_LABELS[mode])}</span></button>`
   )).join('');
   folderLabel.textContent = getQuickScopeFolderLabel();
   folderMenu.innerHTML = folders.map(folder => (
@@ -2195,7 +2253,7 @@ document.getElementById('quickScopeModeButton').addEventListener('keydown', (e) 
 document.getElementById('quickScopeModeMenu').addEventListener('click', (e) => {
   const option = e.target.closest('[data-quick-scope-mode]');
   if (!option) return;
-  quickPromptScopeMode = QUICK_SCOPE_MODES.has(option.dataset.quickScopeMode) ? option.dataset.quickScopeMode : 'all';
+  quickPromptScopeMode = promptLibrary.normalizeQuickScopeMode(option.dataset.quickScopeMode);
   if (quickPromptScopeMode === 'folder' && !quickPromptScopeFolderId) {
     quickPromptScopeFolderId = selectedFolderId || (folders[0] && folders[0].id) || '';
   }
@@ -2290,6 +2348,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 (async () => {
+  document.getElementById('quickScopeModeLabel').textContent = QUICK_SCOPE_LABELS[quickPromptScopeMode];
   renderVersion();
   await loadTheme();
   await loadQuickScopeSettings();

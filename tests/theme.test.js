@@ -7,7 +7,6 @@ async function run() {
   const classes = new Set();
   const saved = {};
   const context = vm.createContext({
-    sidepanelTheme: 'light',
     document: {
       body: { classList: { toggle(name, enabled) {
         if (enabled) classes.add(name);

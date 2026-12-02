@@ -1,90 +1,9 @@
 /* PromptPocket side panel shared runtime helpers. */
 
+let sidepanelTheme = 'light';
+
 function sendFolderMessage(message) {
-  return PromptPocketFolderMessageContract.sendRuntimeMessage(
-    chrome.runtime,
-    message
-  );
-}
-
-async function requestFolderState() {
-  const response = await sendFolderMessage({ action: 'getFolders' });
-  return {
-    folders: Array.isArray(response.folders) ? response.folders : [],
-    revision: Number.isSafeInteger(response.revision) ? response.revision : 0
-  };
-}
-
-async function saveFolders() {
-  try {
-    const response = await sendFolderMessage({
-      action: 'commitFolders',
-      folders,
-      expectedRevision: foldersRevision
-    });
-    if (response.conflict) {
-      const latest = PromptPocketSidepanelSaveLogic.reconcileFolderCommit({
-        folders: response.folders,
-        revision: response.revision,
-        selectedFolderId
-      });
-      folders = latest.folders;
-      foldersRevision = latest.revision;
-      selectedFolderId = latest.selectedFolderId;
-      render();
-      alert('数据已在其他窗口更新，请重新操作');
-      return false;
-    }
-    foldersRevision = response.revision;
-    return true;
-  } catch (error) {
-    notifyStorageError('保存提示词失败', error);
-    throw error;
-  }
-}
-
-function afterFoldersSaved(onSuccess) {
-  return saveFolders()
-    .then(saved => {
-      if (saved && onSuccess) return onSuccess();
-      return saved;
-    })
-    .catch(() => false);
-}
-
-async function loadQuickScopeSettings() {
-  const saved = await chrome.storage.local.get({
-    quickPromptScopeMode: 'all',
-    quickPromptScopeFolderId: ''
-  });
-  quickPromptScopeMode = QUICK_SCOPE_MODES.has(saved.quickPromptScopeMode) ? saved.quickPromptScopeMode : 'all';
-  quickPromptScopeFolderId = typeof saved.quickPromptScopeFolderId === 'string' ? saved.quickPromptScopeFolderId : '';
-}
-
-async function saveQuickScopeSettings() {
-  try {
-    await chrome.storage.local.set({
-      quickPromptScopeMode,
-      quickPromptScopeFolderId
-    });
-  } catch (error) {
-    notifyStorageError('保存快捷范围失败', error);
-    throw error;
-  }
-}
-
-async function saveAiConfig() {
-  try {
-    await chrome.storage.local.set({
-      aiOnSelectionEnabled,
-      aiTargets,
-      selectionPrompts
-    });
-    chrome.runtime.sendMessage({ action: 'rebuildMenu' }).catch(() => {});
-  } catch (error) {
-    notifyStorageError('保存选中文本处理配置失败', error);
-    throw error;
-  }
+  return PromptPocketRuntimeRequest(chrome.runtime, message);
 }
 
 function formatStorageError(error) {

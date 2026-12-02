@@ -175,35 +175,12 @@ function showContentNotice(message) {
   setTimeout(() => el.remove(), 3200);
 }
 
-function sendContentRuntimeMessage(message, defaultError) {
-  return new Promise((resolve, reject) => {
-    if (!hasRuntimeContext()) {
-      reject(new Error('插件上下文已失效，请刷新页面后重试'));
-      return;
-    }
-    try {
-      chrome.runtime.sendMessage(message, response => {
-        const runtimeError = chrome.runtime.lastError;
-        if (runtimeError) {
-          reject(new Error(runtimeError.message || defaultError));
-          return;
-        }
-        if (!response || !response.success) {
-          reject(new Error(response && response.error || defaultError));
-          return;
-        }
-        resolve(response);
-      });
-    } catch (error) {
-      reject(error);
-    }
-  });
-}
-
 async function openSaveSelectionModal(selectionText) {
   const text = String(selectionText || '').trim();
   if (!text) throw new Error('没有可保存的选中文本');
-  const prepared = await sendContentRuntimeMessage(
+  if (!hasRuntimeContext()) throw new Error('插件上下文已失效，请刷新页面后重试');
+  const prepared = await PromptPocketRuntimeRequest(
+    chrome.runtime,
     { action: 'prepareSaveSelection', text },
     '准备保存提示词失败'
   );
@@ -246,14 +223,14 @@ async function useSelectionCommand(command) {
     return;
   }
   const composed = PromptPocketPromptLibrary.applySelectionTemplate(command.template, text);
-  chrome.runtime.sendMessage({ action: 'useSelectionCommand', text: composed }, response => {
-    if (chrome.runtime.lastError || !response || !response.success) {
-      showContentNotice(chrome.runtime.lastError && chrome.runtime.lastError.message || response && response.error || '执行快捷指令失败');
-      return;
-    }
-    showContentNotice(response.pasted ? '已粘贴' : (response.copied ? '已复制，请按 Ctrl+V 粘贴' : '执行快捷指令失败'));
+  const defaultError = '执行快捷指令失败';
+  try {
+    const response = await PromptPocketRuntimeRequest(chrome.runtime, { action: 'useSelectionCommand', text: composed }, defaultError);
+    showContentNotice(response.pasted ? '已粘贴' : (response.copied ? '已复制，请按 Ctrl+V 粘贴' : defaultError));
     closeSelectionCommandPanel();
-  });
+  } catch (error) {
+    showContentNotice(error.message || defaultError);
+  }
 }
 
 function renderSelectionCommandList(panel, commands, query = '') {
@@ -1182,7 +1159,7 @@ async function loadQuickPromptItems() {
     quickPromptScopeFolderId
   } = await chrome.storage.local.get({
     folders: [],
-    quickPromptScopeMode: 'all',
+    quickPromptScopeMode: PromptPocketPromptLibrary.DEFAULT_QUICK_SCOPE_MODE,
     quickPromptScopeFolderId: ''
   });
   return PromptPocketPromptLibrary.getQuickPromptItems(folders, quickPromptScopeMode, quickPromptScopeFolderId);

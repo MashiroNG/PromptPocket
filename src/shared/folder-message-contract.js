@@ -10,23 +10,6 @@
     'savePromptDraft'
   ]);
 
-  function sendRuntimeMessage(runtime, message, options) {
-    const defaultError = options && options.defaultError || '请求失败';
-    return new Promise((resolve, reject) => {
-      runtime.sendMessage(message, (response) => {
-        if (runtime.lastError) {
-          reject(new Error(runtime.lastError.message || defaultError));
-          return;
-        }
-        if (!response || !response.success) {
-          reject(new Error(response && response.error || defaultError));
-          return;
-        }
-        resolve(response);
-      });
-    });
-  }
-
   function createFolderMessageHandler({
     folderStore,
     addFolder,
@@ -80,7 +63,6 @@
   }
 
   return {
-    sendRuntimeMessage,
     createFolderMessageHandler
   };
 });

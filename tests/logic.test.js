@@ -238,6 +238,12 @@ function titles(entries) {
     promptLibrary.getQuickPromptItems(folders, 'all', '').map(item => item.title),
     ['置顶', '新快捷', '旧快捷', '普通']
   );
+  for (const scope of [undefined, 'legacy', '__proto__']) {
+    assert.deepEqual(
+      promptLibrary.getQuickPromptItems(folders, scope, 'f1').map(item => item.title),
+      ['置顶', '新快捷', '旧快捷', '普通']
+    );
+  }
   assert.deepEqual(
     promptLibrary.getQuickPromptItems(folders, 'pinned', '').map(item => item.title),
     ['置顶']
