@@ -629,6 +629,11 @@ const PLATFORM_ADAPTERS = [
     name: 'chatgpt',
     isPage: isChatGptPage,
     isConversationPage: isChatGptConversationPage,
+    injectionSelectorTiers: [
+      '#prompt-textarea',
+      '[data-testid="composer-input"], [data-testid="composer-input-container"] :is(textarea, input, [contenteditable="true"])',
+      'textarea, [contenteditable="true"]'
+    ],
     findEditableFromElement(element) {
       const editable = element.closest('#prompt-textarea, [data-testid="composer-input"], textarea, input, [contenteditable="true"]');
       return isEditable(editable) ? editable : null;
@@ -700,6 +705,11 @@ const PLATFORM_ADAPTERS = [
     name: 'gemini',
     isPage: isGeminiPage,
     isConversationPage: isGeminiPage,
+    injectionSelectorTiers: [
+      'rich-textarea .ql-editor',
+      '.ql-editor, rich-textarea :is(textarea, input, [contenteditable="true"])',
+      '[contenteditable="true"]'
+    ],
     findEditableFromElement(element) {
       const richTextarea = element.closest('rich-textarea');
       if (richTextarea) {
@@ -731,6 +741,13 @@ const PLATFORM_ADAPTERS = [
       return insertGeminiComposerText(editor, text);
     },
     injectText(editor, text) {
+      if (editor.tagName === 'TEXTAREA' || isTextInput(editor)) {
+        if (editor.selectionStart === null) return false;
+        setNativeValue(editor, text);
+        editor.selectionStart = editor.selectionEnd = editor.value.length;
+        dispatchEvents(editor, text);
+        return true;
+      }
       return replaceGeminiComposerText(editor, text);
     }
   }
@@ -1521,26 +1538,45 @@ function findGeminiEditors() {
   return editors;
 }
 
+function findInjectionComposer(adapter) {
+  const matches = el => adapter.looksLikeComposer(el) && !isPromptPocketUiTarget(el);
+  if (matches(document.activeElement)) return document.activeElement;
+
+  for (const selector of adapter.injectionSelectorTiers) {
+    let candidate = null;
+    for (const el of document.querySelectorAll(selector)) {
+      if (!matches(el)) continue;
+      if (candidate) return null; // Ambiguity in this tier cannot be resolved by a weaker one.
+      candidate = el;
+    }
+    if (candidate) return candidate;
+  }
+  return null;
+}
+
 async function waitForComposer(adapter, timeoutMs) {
-  const start = Date.now();
-  let editor = findCurrentComposer(adapter);
-  if (editor) return editor;
-  return new Promise((resolve) => {
-    const observer = new MutationObserver(() => {
-      editor = findCurrentComposer(adapter);
-      if (editor) {
-        observer.disconnect();
-        resolve(editor);
-      } else if (Date.now() - start > timeoutMs) {
-        observer.disconnect();
-        resolve(null);
-      }
-    });
-    observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
-    setTimeout(() => {
+  const current = findInjectionComposer(adapter);
+  if (current) return current;
+  return new Promise(resolve => {
+    function finish(editor) {
       observer.disconnect();
-      resolve(findCurrentComposer(adapter));
-    }, timeoutMs);
+      document.removeEventListener('focusin', retry, true);
+      clearTimeout(timer);
+      resolve(editor);
+    }
+    function retry() {
+      const editor = findInjectionComposer(adapter);
+      if (editor) finish(editor);
+    }
+    const observer = new MutationObserver(retry);
+    observer.observe(document.body || document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['id', 'data-testid', 'class', 'style', 'hidden', 'contenteditable', 'role', 'aria-label', 'title']
+    });
+    document.addEventListener('focusin', retry, true);
+    const timer = setTimeout(() => finish(findInjectionComposer(adapter)), timeoutMs);
   });
 }
 
