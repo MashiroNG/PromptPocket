@@ -57,6 +57,27 @@ function Invoke-Checked {
   }
 }
 
+function Assert-ReleaseBranch {
+  param([string]$Git, [string]$BranchRef, [string]$Commit)
+  $refs = & $Git for-each-ref '--format=%(refname) %(objectname)' -- $BranchRef
+  if ($LASTEXITCODE -ne 0) {
+    throw "Unable to enumerate local branch: $BranchRef"
+  }
+  $branchCommit = foreach ($ref in $refs) {
+    $name, $objectName = $ref -split ' ', 2
+    if ($name -ceq $BranchRef) {
+      $objectName
+      break
+    }
+  }
+  if (-not $branchCommit) {
+    throw "Unable to resolve local branch: $BranchRef"
+  }
+  if ($branchCommit -ne $Commit) {
+    throw "Local branch $BranchRef ($branchCommit) does not match the release commit ($Commit)."
+  }
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
@@ -82,11 +103,17 @@ if ($status) {
   throw "Working tree has uncommitted changes. Commit them before releasing.`n$status"
 }
 
-Write-Step 'Archive HEAD for verification'
+Write-Step 'Resolve release commit'
 $commit = & $git rev-parse --verify HEAD
 if ($LASTEXITCODE -ne 0) {
   throw 'Unable to resolve Git HEAD.'
 }
+if (-not $SkipPush) {
+  $branchRef = if ($Branch.StartsWith('refs/heads/')) { $Branch } else { "refs/heads/$Branch" }
+  Assert-ReleaseBranch -Git $git -BranchRef $branchRef -Commit $commit
+}
+
+Write-Step 'Archive release commit for verification'
 $temp = Join-Path $root ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $temp | Out-Null
 try {
@@ -97,19 +124,17 @@ try {
 
   Write-Step 'Read and validate archived version'
   $manifest = Get-Content -Raw -Encoding UTF8 (Join-Path $snapshot 'manifest.json') | ConvertFrom-Json
-  if (-not $Version) {
-    $Version = $manifest.version
+  $manifestVersion = [string]$manifest.version
+  if ($manifestVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+\z') {
+    throw "manifest.json version must use x.y.z format. Current value: $manifestVersion"
   }
-  if ($Version -notmatch '^\d+\.\d+\.\d+$') {
-    throw "Version must use x.y.z format. Current value: $Version"
+  if ($Version -and $Version -ne $manifestVersion) {
+    throw "manifest.json version mismatch: version=$manifestVersion, expected=$Version"
   }
-  if ($manifest.version -ne $Version -or $manifest.version_name -ne $Version) {
-    throw "manifest.json version mismatch: version=$($manifest.version), version_name=$($manifest.version_name), target=$Version"
-  }
-  $tag = "v$Version"
-  $zipName = "PromptPocket-v$Version.zip"
+  $tag = "v$manifestVersion"
+  $zipName = "PromptPocket-v$manifestVersion.zip"
   $zipPath = Join-Path $root $zipName
-  Write-Host "Version: $Version"
+  Write-Host "Version: $manifestVersion"
 
   Write-Step 'Verify archived snapshot'
   Push-Location -LiteralPath $snapshot
@@ -129,6 +154,10 @@ try {
     throw "Remote tag already exists: $tag"
   }
 
+  if (-not $SkipPush) {
+    Assert-ReleaseBranch -Git $git -BranchRef $branchRef -Commit $commit
+  }
+
   Write-Step 'Keep verified release zip'
   if ([IO.File]::Exists($zipPath)) {
     [IO.File]::Replace($archivePath, $zipPath, (Join-Path $temp 'previous.zip'))
@@ -145,8 +174,8 @@ Invoke-Checked -FilePath $git -Arguments @('tag', '-a', $tag, '-m', "PromptPocke
 
 if (-not $SkipPush) {
   Write-Step 'Push branch and tag'
-  Invoke-Checked -FilePath $git -Arguments @('-c', 'http.version=HTTP/1.1', '-c', 'http.sslBackend=schannel', 'push', 'origin', $Branch)
-  Invoke-Checked -FilePath $git -Arguments @('-c', 'http.version=HTTP/1.1', '-c', 'http.sslBackend=schannel', 'push', 'origin', $tag)
+  Invoke-Checked -FilePath $git -Arguments @('-c', 'http.version=HTTP/1.1', '-c', 'http.sslBackend=schannel', 'push', 'origin', "${commit}:$branchRef")
+  Invoke-Checked -FilePath $git -Arguments @('-c', 'http.version=HTTP/1.1', '-c', 'http.sslBackend=schannel', 'push', 'origin', "refs/tags/$tag")
 }
 
 if ($SkipRelease) {
@@ -183,7 +212,7 @@ $changeText = if ($ReleaseNotes) {
 }
 
 $releaseBody = @"
-PromptPocket v$Version.
+PromptPocket v$manifestVersion.
 
 Changes:
 $changeText
@@ -192,7 +221,7 @@ Install: download $zipName, unzip it, then choose Load unpacked on the Chrome ex
 "@
 $payloadObject = [ordered]@{
   tag_name = $tag
-  target_commitish = $Branch
+  target_commitish = $commit
   name = "PromptPocket $tag"
   body = $releaseBody
   draft = $false
@@ -209,7 +238,7 @@ $asset = Invoke-RestMethod -Method Post -Uri $uploadUrl -Headers $headers -Conte
 
 Write-Step 'Release complete'
 [pscustomobject]@{
-  Version = $Version
+  Version = $manifestVersion
   Tag = $tag
   Zip = $zipPath
   ReleaseUrl = $release.html_url

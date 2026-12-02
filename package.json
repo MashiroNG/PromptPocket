@@ -1,6 +1,5 @@
 {
   "name": "promptpocket",
-  "version": "1.1.11",
   "private": true,
   "scripts": {
     "test": "node tests/run.js"

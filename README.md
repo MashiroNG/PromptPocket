@@ -2,7 +2,7 @@
 
 PromptPocket 是一个为 ChatGPT 网页版优化的本地提示词管理 Chrome 插件。它可以把网页里看到的好提示词快速保存下来，并在需要时通过侧边栏、右键菜单或 ChatGPT 输入框旁的快捷浮窗直接复用。
 
-当前版本：`1.1.11`
+当前版本：见 [`manifest.json` 的 `version`](manifest.json)。
 
 ## 原仓库
 
@@ -162,13 +162,13 @@ PromptPocket/
 npm test
 ```
 
-Windows 发布脚本示例：
+Windows 发布命令（版本从已提交的 `manifest.json` 的 `version` 读取，`version_name` 仅用于显示）：
 
 ```powershell
-powershell -NoProfile -File scripts/release.ps1 -Version 1.1.11
+powershell -NoProfile -File scripts/release.ps1
 ```
 
-发布需要干净的 Git 工作区、Git、Node.js 和 GitHub 凭据。脚本会生成 ZIP、创建标签，默认推送分支和标签并创建 GitHub Release；`-SkipPush -SkipRelease` 仍会创建本地标签，不是只读检查。
+发布需要干净的 Git 工作区、Git、Node.js 和 GitHub 凭据。脚本会验证并打包当前提交，再创建本地标签。默认要求本地 `main` 指向该提交（可用 `-Branch` 指定其他分支），推送该提交和标签，再创建 GitHub Release。可选的 `-Version` 只用于核对版本；`-SkipPush -SkipRelease` 仍会生成 ZIP 和本地标签，不是只读检查。
 
 `npm test` 覆盖提示词处理、文件夹存储、数据迁移、保存冲突、输入注入消息、主题记忆、侧边栏与悬浮按钮联动，以及增强流式解析、取消和密钥保护；流式解析检查 LF、CRLF、CR 三种换行的逐字节分块。用 Chrome 打开 `tests/selection-enhancement.browser.html` 并点击“运行检查”，检查真实 textarea/input 的选区替换、输入事件、撤销与重做；原生编辑行为不由 Node.js 替身模拟。
 
