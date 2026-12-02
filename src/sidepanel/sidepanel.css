@@ -328,27 +328,17 @@ body {
   cursor: pointer;
 }
 .setting-toggle input {
-  appearance: none;
   width: 32px;
   height: 18px;
-  margin: 0;
-  border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.13);
   background: #30373a;
-  position: relative;
   transition: background 160ms ease, border-color 160ms ease;
 }
 .setting-toggle input::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
   width: 12px;
   height: 12px;
-  border-radius: 999px;
   background: #c8d1cf;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32);
-  transition: transform 160ms ease, background 160ms ease;
 }
 .setting-toggle input:checked {
   border-color: #f8f8f8;
@@ -356,7 +346,6 @@ body {
   box-shadow: 0 0 0 3px rgba(248, 248, 248, 0.1);
 }
 .setting-toggle input:checked::after {
-  transform: translateX(14px);
   background: #020202;
 }
 .setting-toggle input:focus-visible {
@@ -1294,33 +1283,42 @@ body {
   cursor: pointer;
   color: var(--text-primary);
 }
+.setting-toggle input,
 .pin-toggle-card input {
   appearance: none;
-  width: 34px;
-  height: 20px;
   margin: 0;
-  padding: 0;
   border-radius: 999px;
-  border: 1px solid rgba(248, 248, 248, 0.12);
-  background: #414141;
   position: relative;
 }
+.setting-toggle input::after,
 .pin-toggle-card input::after {
   content: "";
   position: absolute;
   top: 2px;
   left: 2px;
+  border-radius: 999px;
+  transition: transform 160ms ease, background 160ms ease;
+}
+.setting-toggle input:checked::after,
+.pin-toggle-card input:checked::after {
+  transform: translateX(14px);
+}
+.pin-toggle-card input {
+  width: 34px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid rgba(248, 248, 248, 0.12);
+  background: #414141;
+}
+.pin-toggle-card input::after {
   width: 14px;
   height: 14px;
-  border-radius: 999px;
   background: #c7c7c7;
-  transition: transform 160ms ease, background 160ms ease;
 }
 .pin-toggle-card input:checked {
   background: #6b6b6b;
 }
 .pin-toggle-card input:checked::after {
-  transform: translateX(14px);
   background: #f8f8f8;
 }
 .pin-toggle-copy {
@@ -2083,20 +2081,13 @@ body.theme-light .setting-toggle {
 }
 body.theme-light .setting-toggle input {
   border-color: rgba(2, 2, 2, 0.18);
-  background: #e7e7e7;
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 body.theme-light .setting-toggle input::after {
-  background: #6b6b6b;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
 }
 body.theme-light .setting-toggle input:checked {
-  border-color: #020202;
-  background: #020202;
   box-shadow: 0 0 0 3px rgba(2, 2, 2, 0.08);
-}
-body.theme-light .setting-toggle input:checked::after {
-  background: #ffffff;
 }
 body.theme-light .pill-toggle input {
   background: #eeeeee;
@@ -2436,19 +2427,25 @@ body.theme-light .cleanup-group-title,
 body.theme-light .backup-title {
   color: #020202;
 }
+body.theme-light .setting-toggle input,
 body.theme-light .pin-toggle-card input {
   background: #e7e7e7;
-  border-color: rgba(2, 2, 2, 0.16);
 }
+body.theme-light .setting-toggle input::after,
 body.theme-light .pin-toggle-card input::after {
   background: #6b6b6b;
 }
+body.theme-light .setting-toggle input:checked,
 body.theme-light .pin-toggle-card input:checked {
   background: #020202;
   border-color: #020202;
 }
+body.theme-light .setting-toggle input:checked::after,
 body.theme-light .pin-toggle-card input:checked::after {
   background: #ffffff;
+}
+body.theme-light .pin-toggle-card input {
+  border-color: rgba(2, 2, 2, 0.16);
 }
 body.theme-light .prompt-modal .buttons #savePrompt {
   background: #020202;
