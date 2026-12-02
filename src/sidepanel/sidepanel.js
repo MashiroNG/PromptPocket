@@ -22,7 +22,7 @@ const DEFAULT_FOLDER_NAME = '收件箱';
 const QUICK_SCOPE_MODES = new Set(['all', 'pinned', 'folder']);
 const PROMPT_BACKUPS_KEY = 'promptBackups';
 const MAX_PROMPT_BACKUPS = 20;
-const promptPocketLogic = globalThis.PromptPocketLogic;
+const promptLibrary = globalThis.PromptPocketPromptLibrary;
 
 async function closeSidePanelFromShortcut() {
   if (typeof chrome !== 'undefined' && chrome.sidePanel && typeof chrome.sidePanel.close === 'function') {
@@ -143,7 +143,7 @@ function getSelectedFolder() {
 }
 
 function getSearchTokens() {
-  return promptPocketLogic.getSearchTokens(promptSearchQuery);
+  return promptLibrary.getSearchTokens(promptSearchQuery);
 }
 
 function getPromptLocation(promptId, folderId) {
@@ -157,7 +157,7 @@ function getPromptLocation(promptId, folderId) {
 }
 
 function getPromptSearchResults(tokens) {
-  return promptPocketLogic.getPromptSearchResults({
+  return promptLibrary.getPromptSearchResults({
     folders,
     folderFilterId: promptFolderFilterId,
     tokens,
@@ -190,7 +190,7 @@ function highlightMatches(text, tokens) {
 function getPromptPreviewText(text, tokens) {
   const source = String(text || '');
   if (source.length <= 120) return source;
-  const normalized = promptPocketLogic.normalizeSearch(source);
+  const normalized = promptLibrary.normalizeSearch(source);
   const firstMatch = (tokens || [])
     .map(token => normalized.indexOf(token))
     .filter(index => index >= 0)
@@ -567,7 +567,7 @@ function renderPrompts() {
 
   emptyEl.classList.add('hidden');
   listEl.classList.remove('hidden');
-  const prompts = promptPocketLogic.getPromptDisplayItems(folder.prompts || []);
+  const prompts = promptLibrary.getPromptDisplayItems(folder.prompts || []);
   listEl.innerHTML = '';
 
   if (prompts.length === 0) {
@@ -589,7 +589,7 @@ function escapeHtml(s) {
 }
 
 function makeSafeId(value, usedIds = new Set()) {
-  return promptPocketLogic.makeSafeId(value, usedIds, uuid);
+  return promptLibrary.makeSafeId(value, usedIds, uuid);
 }
 
 function getDataId(value) {
@@ -657,7 +657,7 @@ function togglePromptPinned(promptId) {
 }
 
 function getQuickPromptEntries() {
-  return promptPocketLogic.getQuickPromptEntries(folders);
+  return promptLibrary.getQuickPromptEntries(folders);
 }
 
 function openPinnedManager() {
@@ -693,7 +693,7 @@ function closeQuickManager() {
 function renderPinnedManager() {
   const listEl = document.getElementById('pinnedManagerList');
   if (!listEl) return;
-  const entries = promptPocketLogic.getPinnedPromptEntries(folders);
+  const entries = promptLibrary.getPinnedPromptEntries(folders);
   if (entries.length === 0) {
     listEl.innerHTML = '<div class="pinned-empty">还没有置顶提示词。可以在提示词卡片的更多菜单里置顶。</div>';
     return;
@@ -772,12 +772,12 @@ function renderQuickManager() {
 }
 
 function getQuickManagerTokens() {
-  return promptPocketLogic.getSearchTokens(quickManagerQuery);
+  return promptLibrary.getSearchTokens(quickManagerQuery);
 }
 
 function filterQuickManagerEntries(entries, tokens) {
   if (!tokens || tokens.length === 0) return entries;
-  return entries.filter(({ folder, prompt }) => promptPocketLogic.promptMatchesSearch(prompt, folder, tokens));
+  return entries.filter(({ folder, prompt }) => promptLibrary.promptMatchesSearch(prompt, folder, tokens));
 }
 
 function applyPinnedPromptOrder(entries) {
@@ -811,7 +811,7 @@ function onPinnedManagerDrop(e, targetPromptId) {
   e.preventDefault();
   onItemDragLeave(e);
   if (!dragState || dragState.type !== 'pinnedPrompt') return;
-  const entries = promptPocketLogic.getPinnedPromptEntries(folders);
+  const entries = promptLibrary.getPinnedPromptEntries(folders);
   const sourceIndex = entries.findIndex(entry => entry.prompt.id === dragState.id);
   const targetIndex = entries.findIndex(entry => entry.prompt.id === targetPromptId);
   if (sourceIndex < 0 || targetIndex < 0) return;
@@ -843,7 +843,7 @@ function onQuickManagerDrop(e, targetPromptId) {
 }
 
 function movePinnedManagerItem(promptId, direction) {
-  const entries = promptPocketLogic.getPinnedPromptEntries(folders);
+  const entries = promptLibrary.getPinnedPromptEntries(folders);
   const sourceIndex = entries.findIndex(entry => entry.prompt.id === promptId);
   if (sourceIndex < 0) return;
   const targetIndex = sourceIndex + direction;
@@ -986,13 +986,13 @@ function onPromptDrop(e, targetPromptId, targetFolderId) {
   if (dragState.sourceFolderId !== targetFolderId) return;
   const folder = folders.find(f => f.id === targetFolderId);
   if (!folder || !Array.isArray(folder.prompts)) return;
-  const displayPrompts = promptPocketLogic.getPromptDisplayItems(folder.prompts);
+  const displayPrompts = promptLibrary.getPromptDisplayItems(folder.prompts);
   const sourceIndex = displayPrompts.findIndex(p => p.id === dragState.id);
   const targetIndex = displayPrompts.findIndex(p => p.id === targetPromptId);
   if (sourceIndex < 0 || targetIndex < 0) return;
   const destinationIndex = getDestinationIndex(e.currentTarget, sourceIndex, targetIndex, e.clientY);
   if (!moveArrayItem(displayPrompts, sourceIndex, destinationIndex)) return;
-  folder.prompts = promptPocketLogic.applyPromptDisplayOrder(folder.prompts, displayPrompts);
+  folder.prompts = promptLibrary.applyPromptDisplayOrder(folder.prompts, displayPrompts);
   afterFoldersSaved(loadFolders);
 }
 
@@ -1315,7 +1315,7 @@ function savePromptFromModal() {
   } else {
     const createdAt = nowIso();
     folder.prompts = folder.prompts || [];
-    const insertIndex = promptPocketLogic.getPromptInsertIndex(folder.prompts);
+    const insertIndex = promptLibrary.getPromptInsertIndex(folder.prompts);
     folder.prompts.splice(insertIndex, 0, {
       id: uuid(),
       title,
@@ -1441,7 +1441,7 @@ function exportToJson() {
 }
 
 function normalizePromptBackups(backups) {
-  return promptPocketLogic.normalizePromptBackups(backups, { maxBackups: MAX_PROMPT_BACKUPS });
+  return promptLibrary.normalizePromptBackups(backups, { maxBackups: MAX_PROMPT_BACKUPS });
 }
 
 async function loadPromptBackups() {
@@ -1460,7 +1460,7 @@ async function savePromptBackups(nextBackups = promptBackups) {
 }
 
 async function createStoredPromptBackup(source) {
-  const result = promptPocketLogic.addPromptBackup(promptBackups, folders, source, {
+  const result = promptLibrary.addPromptBackup(promptBackups, folders, source, {
     idFactory: uuid,
     maxBackups: MAX_PROMPT_BACKUPS
   });
@@ -1497,23 +1497,23 @@ async function backupBeforeRestore() {
 }
 
 function sanitizeFolders(folderList) {
-  return promptPocketLogic.sanitizeFolders(folderList, uuid);
+  return promptLibrary.sanitizeFolders(folderList, uuid);
 }
 
 function normalizeImportedFolders(data) {
   return PromptPocketStorageMigrations.normalizeImportedData({
     data,
-    sanitizeFolders: folders => promptPocketLogic.sanitizeFolders(folders, uuid),
-    isSafeId: promptPocketLogic.isSafeId
+    sanitizeFolders: folders => promptLibrary.sanitizeFolders(folders, uuid),
+    isSafeId: promptLibrary.isSafeId
   }).folders;
 }
 
 function countPromptsInFolders(folderList) {
-  return promptPocketLogic.countPromptsInFolders(folderList);
+  return promptLibrary.countPromptsInFolders(folderList);
 }
 
 function getCleanupReport() {
-  return promptPocketLogic.getCleanupReport(folders);
+  return promptLibrary.getCleanupReport(folders);
 }
 
 function openCleanupTool() {
@@ -1723,7 +1723,7 @@ async function deletePromptBackup(backupId) {
   const backup = getPromptBackupById(backupId);
   if (!backup) return;
   if (!confirm('确定删除这份本地备份吗？')) return;
-  const nextBackups = promptPocketLogic.deletePromptBackup(promptBackups, backupId, { maxBackups: MAX_PROMPT_BACKUPS });
+  const nextBackups = promptLibrary.deletePromptBackup(promptBackups, backupId, { maxBackups: MAX_PROMPT_BACKUPS });
   await savePromptBackups(nextBackups);
   renderBackupCenter();
 }
@@ -1762,7 +1762,7 @@ function readJsonFile(file) {
 }
 
 function mergeImportedFolders(currentFolders, importedFolders) {
-  return promptPocketLogic.mergeImportedFolders(currentFolders, importedFolders, uuid);
+  return promptLibrary.mergeImportedFolders(currentFolders, importedFolders, uuid);
 }
 
 function formatImportFileSize(file) {

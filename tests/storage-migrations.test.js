@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const logic = require('../src/shared/sidepanel-logic.js');
+const promptLibrary = require('../src/shared/prompt-library.js');
 const {
   CURRENT_STORAGE_SCHEMA_VERSION,
   STORAGE_SCHEMA_VERSION_KEY,
@@ -36,11 +36,11 @@ function idFactory() {
   return () => `generated_${++index}`;
 }
 
-function createMigrator(storage, sanitizeFolders = logic.sanitizeFolders) {
+function createMigrator(storage, sanitizeFolders = promptLibrary.sanitizeFolders) {
   return createStorageMigrator({
     storage,
     sanitizeFolders,
-    isSafeId: logic.isSafeId
+    isSafeId: promptLibrary.isSafeId
   });
 }
 
@@ -62,8 +62,8 @@ async function run() {
           legacyOnly: true
         }]
       }],
-      sanitizeFolders: folders => logic.sanitizeFolders(folders, idFactory()),
-      isSafeId: logic.isSafeId
+      sanitizeFolders: folders => promptLibrary.sanitizeFolders(folders, idFactory()),
+      isSafeId: promptLibrary.isSafeId
     });
 
     assert.equal(imported.storageSchemaVersion, CURRENT_STORAGE_SCHEMA_VERSION);
@@ -83,8 +83,8 @@ async function run() {
         folders: [{ id: 'bad id', name: 'Backup', prompts: [] }],
         unrelatedSetting: true
       },
-      sanitizeFolders: folders => logic.sanitizeFolders(folders, idFactory()),
-      isSafeId: logic.isSafeId
+      sanitizeFolders: folders => promptLibrary.sanitizeFolders(folders, idFactory()),
+      isSafeId: promptLibrary.isSafeId
     });
 
     assert.equal(imported.storageSchemaVersion, CURRENT_STORAGE_SCHEMA_VERSION);
@@ -98,8 +98,8 @@ async function run() {
     assert.throws(
       () => normalizeImportedData({
         data: { storageSchemaVersion: 2, folders: [] },
-        sanitizeFolders: logic.sanitizeFolders,
-        isSafeId: logic.isSafeId
+        sanitizeFolders: promptLibrary.sanitizeFolders,
+        isSafeId: promptLibrary.isSafeId
       }),
       /newer than supported version 1/
     );
@@ -136,7 +136,7 @@ async function run() {
     });
     const migrator = createMigrator(
       storage,
-      folders => logic.sanitizeFolders(folders, idFactory())
+      folders => promptLibrary.sanitizeFolders(folders, idFactory())
     );
 
     await migrator.ensureMigrated();
@@ -212,7 +212,7 @@ async function run() {
 
     await createMigrator(
       storage,
-      folders => logic.sanitizeFolders(folders, idFactory())
+      folders => promptLibrary.sanitizeFolders(folders, idFactory())
     ).ensureMigrated();
 
     const migratedFolders = storage.getState().folders;
@@ -528,7 +528,7 @@ async function run() {
 
     await createMigrator(
       storage,
-      folders => logic.sanitizeFolders(folders, idFactory())
+      folders => promptLibrary.sanitizeFolders(folders, idFactory())
     ).ensureMigrated();
 
     assert.equal(storage.getState().foldersRevision, 1);
@@ -636,7 +636,7 @@ async function run() {
     const migrator = createMigrator(storage, (folders) => {
       attempts += 1;
       if (attempts === 1) throw new Error('temporary sanitize failure');
-      return logic.sanitizeFolders(folders, idFactory());
+      return promptLibrary.sanitizeFolders(folders, idFactory());
     });
 
     await assert.rejects(

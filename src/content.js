@@ -348,7 +348,7 @@ async function useSelectionCommand(command) {
     removeFloatButton();
     return;
   }
-  const composed = PromptPocketLogic.applySelectionTemplate(command.template, text);
+  const composed = PromptPocketPromptLibrary.applySelectionTemplate(command.template, text);
   chrome.runtime.sendMessage({ action: 'useSelectionCommand', text: composed }, response => {
     if (chrome.runtime.lastError || !response || !response.success) {
       showContentNotice(chrome.runtime.lastError && chrome.runtime.lastError.message || response && response.error || '执行快捷指令失败');
@@ -631,11 +631,11 @@ window.addEventListener('resize', () => {
 });
 
 function isChatGptPage() {
-  return PromptPocketLogic.getPromptPocketPlatform(location.hostname || '') === 'chatgpt';
+  return PromptPocketComposerPlatform.getPlatformFromHostname(location.hostname || '') === 'chatgpt';
 }
 
 function isGeminiPage() {
-  return PromptPocketLogic.getPromptPocketPlatform(location.hostname || '') === 'gemini';
+  return PromptPocketComposerPlatform.getPlatformFromHostname(location.hostname || '') === 'gemini';
 }
 
 function isQuickPromptPage() {
@@ -653,12 +653,12 @@ function pageTextMatches(selectors, pattern) {
 
 function isChatGptPlanPage() {
   if (!isChatGptPage()) return false;
-  if (PromptPocketLogic.isChatGptPlanPath(location.pathname || '')) return true;
+  if (PromptPocketComposerPlatform.isChatGptPlanPath(location.pathname || '')) return true;
   return pageTextMatches('main h1, main h2, main h3, [role="main"] h1, [role="main"] h2, [role="main"] h3, h1, h2', /升级套餐|升级至\s*Pro|Upgrade plan|Upgrade to Pro|Plans/i);
 }
 
 function isChatGptConversationPage() {
-  return PromptPocketLogic.isChatGptConversationContext({
+  return PromptPocketComposerPlatform.isChatGptConversationContext({
     hostname: location.hostname || '',
     pathname: location.pathname || '/',
     hasPlanText: pageTextMatches('main h1, main h2, main h3, [role="main"] h1, [role="main"] h2, [role="main"] h3, h1, h2', /升级套餐|升级至\s*Pro|Upgrade plan|Upgrade to Pro|Plans/i)
@@ -669,7 +669,7 @@ function isQuickPromptConversationPage() {
   const adapter = getActiveAdapter();
   if (!adapter) return false;
   if (adapter.name === 'gemini') {
-    return PromptPocketLogic.isGeminiConversationContext({ hostname: location.hostname || '' });
+    return PromptPocketComposerPlatform.isGeminiConversationContext({ hostname: location.hostname || '' });
   }
   return true;
 }
@@ -1261,7 +1261,7 @@ function positionQuickLauncher(editor) {
   button.style.display = 'inline-flex';
   const buttonRect = button.getBoundingClientRect();
   const actionCenterY = getComposerActionCenterY(editor);
-  const position = PromptPocketLogic.computeQuickLauncherPosition({
+  const position = PromptPocketComposerPlatform.computeQuickLauncherPosition({
     composerRect: rect,
     buttonRect,
     viewport: {
@@ -1289,7 +1289,7 @@ async function loadQuickPromptItems() {
     quickPromptScopeMode: 'all',
     quickPromptScopeFolderId: ''
   });
-  return PromptPocketLogic.getQuickPromptItems(folders, quickPromptScopeMode, quickPromptScopeFolderId);
+  return PromptPocketPromptLibrary.getQuickPromptItems(folders, quickPromptScopeMode, quickPromptScopeFolderId);
 }
 
 function ensureQuickPanel() {

@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
-const logic = require('../src/shared/sidepanel-logic.js');
+const promptLibrary = require('../src/shared/prompt-library.js');
+const composerPlatform = require('../src/shared/composer-platform.js');
 
 function idFactory(prefix = 'safe') {
   let index = 0;
@@ -11,7 +12,7 @@ function titles(entries) {
 }
 
 {
-  const { applySelectionTemplate } = logic;
+  const { applySelectionTemplate } = promptLibrary;
   assert.equal(applySelectionTemplate('{{text}} / {{ \tTeXt\n }}', '选区'), '选区 / 选区');
   assert.equal(applySelectionTemplate('固定指令 {{other}}', '选区'), '固定指令 {{other}}');
   assert.equal(applySelectionTemplate('A{{ TEXT }}B', "$$/$&/$`/$'/$1"), 'A$/{{ TEXT }}/A/B/$1B');
@@ -26,7 +27,7 @@ function titles(entries) {
     name: 'Source',
     prompts: [{ id: 'prompt_a', title: 'Prompt', text: 'Text' }]
   }];
-  const result = logic.addPromptBackup(backups, folders, 'manual', {
+  const result = promptLibrary.addPromptBackup(backups, folders, 'manual', {
     idFactory: idFactory('backup'),
     now: () => '2026-06-17T10:00:00.000Z',
     maxBackups: 2
@@ -47,7 +48,7 @@ function titles(entries) {
 {
   let backups = [];
   for (let i = 0; i < 4; i += 1) {
-    backups = logic.addPromptBackup(backups, [{
+    backups = promptLibrary.addPromptBackup(backups, [{
       id: `folder_${i}`,
       name: `Folder ${i}`,
       prompts: []
@@ -63,7 +64,7 @@ function titles(entries) {
 }
 
 {
-  const backups = logic.normalizePromptBackups([
+  const backups = promptLibrary.normalizePromptBackups([
     null,
     { id: 'bad', source: 'x', createdAt: 'bad', folders: 'nope' },
     {
@@ -77,7 +78,7 @@ function titles(entries) {
   assert.equal(backups.length, 1);
   assert.equal(backups[0].folderCount, 1);
   assert.equal(backups[0].promptCount, 1);
-  assert.deepEqual(logic.deletePromptBackup(backups, 'backup_a'), []);
+  assert.deepEqual(promptLibrary.deletePromptBackup(backups, 'backup_a'), []);
 }
 
 {
@@ -108,7 +109,7 @@ function titles(entries) {
     }
   ];
 
-  const result = logic.mergeImportedFolders(current, imported, idFactory('merged'));
+  const result = promptLibrary.mergeImportedFolders(current, imported, idFactory('merged'));
   assert.equal(result.addedFolders, 1);
   assert.equal(result.addedPrompts, 2);
   assert.equal(result.skippedPrompts, 1);
@@ -117,7 +118,7 @@ function titles(entries) {
 }
 
 {
-  const report = logic.getCleanupReport([
+  const report = promptLibrary.getCleanupReport([
     {
       id: 'folder_a',
       name: '淘宝',
@@ -155,15 +156,15 @@ function titles(entries) {
   ];
 
   assert.deepEqual(
-    titles(logic.getPromptSearchResults({ folders, folderFilterId: 'all', tokens: logic.getSearchTokens('生成 主图'), pinnedOnly: false })),
+    titles(promptLibrary.getPromptSearchResults({ folders, folderFilterId: 'all', tokens: promptLibrary.getSearchTokens('生成 主图'), pinnedOnly: false })),
     ['优化标题', '视频脚本']
   );
   assert.deepEqual(
-    titles(logic.getPromptSearchResults({ folders, folderFilterId: 'f1', tokens: logic.getSearchTokens('生成 主图'), pinnedOnly: false })),
+    titles(promptLibrary.getPromptSearchResults({ folders, folderFilterId: 'f1', tokens: promptLibrary.getSearchTokens('生成 主图'), pinnedOnly: false })),
     ['优化标题']
   );
   assert.deepEqual(
-    titles(logic.getPromptSearchResults({ folders, folderFilterId: 'all', tokens: [], pinnedOnly: true })),
+    titles(promptLibrary.getPromptSearchResults({ folders, folderFilterId: 'all', tokens: [], pinnedOnly: true })),
     ['优化标题', '视频脚本']
   );
 }
@@ -176,20 +177,20 @@ function titles(entries) {
     { id: 'new_pin', title: '新置顶', text: '4', pinned: true, pinnedAt: '2026-06-02T08:00:00.000Z' }
   ];
   assert.deepEqual(
-    logic.getPromptDisplayItems(prompts).map(prompt => prompt.title),
+    promptLibrary.getPromptDisplayItems(prompts).map(prompt => prompt.title),
     ['新置顶', '旧置顶', '新加普通', '旧普通']
   );
-  assert.equal(logic.getPromptInsertIndex([{ pinned: true }, { pinned: true }, { pinned: false }]), 2);
-  assert.equal(logic.getPromptInsertIndex([{ pinned: false }, { pinned: true }]), 0);
+  assert.equal(promptLibrary.getPromptInsertIndex([{ pinned: true }, { pinned: true }, { pinned: false }]), 2);
+  assert.equal(promptLibrary.getPromptInsertIndex([{ pinned: false }, { pinned: true }]), 0);
 
-  const reordered = logic.applyPromptDisplayOrder(
+  const reordered = promptLibrary.applyPromptDisplayOrder(
     prompts,
     [prompts[1], prompts[3], prompts[0], prompts[2]],
     Date.parse('2026-06-03T00:00:00.000Z')
   );
   assert.deepEqual(reordered.map(prompt => prompt.title), ['旧置顶', '新置顶', '新加普通', '旧普通']);
   assert.deepEqual(
-    logic.getPromptDisplayItems(reordered).map(prompt => prompt.title),
+    promptLibrary.getPromptDisplayItems(reordered).map(prompt => prompt.title),
     ['旧置顶', '新置顶', '新加普通', '旧普通']
   );
 }
@@ -208,7 +209,7 @@ function titles(entries) {
     ] }
   ];
   assert.deepEqual(
-    logic.getPinnedPromptEntries(folders).map(({ folder, prompt }) => [folder.id, prompt.id]),
+    promptLibrary.getPinnedPromptEntries(folders).map(({ folder, prompt }) => [folder.id, prompt.id]),
     [['first', 'newer'], ['second', 'tied'], ['second', 'legacy'], ['first', 'invalid']]
   );
 }
@@ -234,15 +235,15 @@ function titles(entries) {
   ];
 
   assert.deepEqual(
-    logic.getQuickPromptItems(folders, 'all', '').map(item => item.title),
+    promptLibrary.getQuickPromptItems(folders, 'all', '').map(item => item.title),
     ['置顶', '新快捷', '旧快捷', '普通']
   );
   assert.deepEqual(
-    logic.getQuickPromptItems(folders, 'pinned', '').map(item => item.title),
+    promptLibrary.getQuickPromptItems(folders, 'pinned', '').map(item => item.title),
     ['置顶']
   );
   assert.deepEqual(
-    logic.getQuickPromptItems(folders, 'folder', 'f2').map(item => item.title),
+    promptLibrary.getQuickPromptItems(folders, 'folder', 'f2').map(item => item.title),
     ['置顶', '普通']
   );
 
@@ -256,26 +257,26 @@ function titles(entries) {
     ]
   }];
   assert.deepEqual(
-    logic.getQuickPromptItems(folderWithNewNormalFirst, 'folder', 'f3').map(item => item.title),
+    promptLibrary.getQuickPromptItems(folderWithNewNormalFirst, 'folder', 'f3').map(item => item.title),
     ['原有置顶提示词', '刚添加的普通提示词', '原有普通提示词']
   );
 }
 
 {
-  assert.equal(logic.getPromptPocketPlatform('chatgpt.com'), 'chatgpt');
-  assert.equal(logic.getPromptPocketPlatform('chat.openai.com'), 'chatgpt');
-  assert.equal(logic.getPromptPocketPlatform('gemini.google.com'), 'gemini');
-  assert.equal(logic.getPromptPocketPlatform('example.com'), '');
-  assert.equal(logic.isChatGptConversationContext({ hostname: 'chatgpt.com', pathname: '/', hasPlanText: false }), true);
-  assert.equal(logic.isChatGptConversationContext({ hostname: 'chatgpt.com', pathname: '/c/abc', hasPlanText: false }), true);
-  assert.equal(logic.isChatGptConversationContext({ hostname: 'chatgpt.com', pathname: '/g/g-abc/c/def', hasPlanText: false }), true);
-  assert.equal(logic.isChatGptConversationContext({ hostname: 'chatgpt.com', pathname: '/pricing', hasPlanText: false }), false);
-  assert.equal(logic.isChatGptConversationContext({ hostname: 'chatgpt.com', pathname: '/', hasPlanText: true }), false);
-  assert.equal(logic.isGeminiConversationContext({ hostname: 'gemini.google.com', pathname: '/app' }), true);
+  assert.equal(composerPlatform.getPlatformFromHostname('chatgpt.com'), 'chatgpt');
+  assert.equal(composerPlatform.getPlatformFromHostname('chat.openai.com'), 'chatgpt');
+  assert.equal(composerPlatform.getPlatformFromHostname('gemini.google.com'), 'gemini');
+  assert.equal(composerPlatform.getPlatformFromHostname('example.com'), '');
+  assert.equal(composerPlatform.isChatGptConversationContext({ hostname: 'chatgpt.com', pathname: '/', hasPlanText: false }), true);
+  assert.equal(composerPlatform.isChatGptConversationContext({ hostname: 'chatgpt.com', pathname: '/c/abc', hasPlanText: false }), true);
+  assert.equal(composerPlatform.isChatGptConversationContext({ hostname: 'chatgpt.com', pathname: '/g/g-abc/c/def', hasPlanText: false }), true);
+  assert.equal(composerPlatform.isChatGptConversationContext({ hostname: 'chatgpt.com', pathname: '/pricing', hasPlanText: false }), false);
+  assert.equal(composerPlatform.isChatGptConversationContext({ hostname: 'chatgpt.com', pathname: '/', hasPlanText: true }), false);
+  assert.equal(composerPlatform.isGeminiConversationContext({ hostname: 'gemini.google.com', pathname: '/app' }), true);
 }
 
 {
-  const position = logic.computeQuickLauncherPosition({
+  const position = composerPlatform.computeQuickLauncherPosition({
     composerRect: { left: 88, right: 812, top: 620, bottom: 690, width: 724, height: 70 },
     buttonRect: { width: 92, height: 42 },
     viewport: { width: 1040, height: 820 },
@@ -284,7 +285,7 @@ function titles(entries) {
   assert.equal(position.left, 828);
   assert.equal(position.top, 641);
 
-  const fallback = logic.computeQuickLauncherPosition({
+  const fallback = composerPlatform.computeQuickLauncherPosition({
     composerRect: { left: 40, right: 960, top: 500, bottom: 650, width: 920, height: 150 },
     buttonRect: { width: 92, height: 42 },
     viewport: { width: 1000, height: 700 }

@@ -1,10 +1,11 @@
 /* PromptPocket background service worker. */
 
 importScripts(
-  'shared/sidepanel-logic.js',
+  'shared/prompt-library.js',
   'shared/storage-migrations.js',
   'shared/folder-store.js',
   'shared/folder-message-contract.js',
+  'shared/composer-platform.js',
   'shared/injection-routing.js',
   'shared/prompt-enhancement.js'
 );
@@ -33,8 +34,8 @@ const storageMigrator = PromptPocketStorageMigrations.createStorageMigrator({
     getAll: rawStorage.getAll,
     set: rawStorage.set
   },
-  sanitizeFolders: folders => PromptPocketLogic.sanitizeFolders(folders),
-  isSafeId: id => PromptPocketLogic.isSafeId(id)
+  sanitizeFolders: folders => PromptPocketPromptLibrary.sanitizeFolders(folders),
+  isSafeId: id => PromptPocketPromptLibrary.isSafeId(id)
 });
 
 function ensureStorageMigrated() {
@@ -324,7 +325,7 @@ async function rebuildContextMenu() {
   await createContextMenu({ id: 'rcp_save_sep', type: 'separator', parentId: MENU_ROOT, contexts: ['selection'] });
 
   const folders = await getFolders();
-  const pinnedPrompts = PromptPocketLogic.getPinnedPromptEntries(folders).slice(0, MAX_PINNED_PROMPTS);
+  const pinnedPrompts = PromptPocketPromptLibrary.getPinnedPromptEntries(folders).slice(0, MAX_PINNED_PROMPTS);
   for (const { prompt } of pinnedPrompts) {
     await createContextMenu({
       id: PINNED_PROMPT_PREFIX + prompt.id,
@@ -541,7 +542,7 @@ async function handleAiOnSelectionClick(promptId, targetId, selectionText) {
   const target = aiTargets.find(t => t.id === targetId);
   if (!prompt || !target) return;
 
-  const composed = PromptPocketLogic.applySelectionTemplate(prompt.template, selectionText);
+  const composed = PromptPocketPromptLibrary.applySelectionTemplate(prompt.template, selectionText);
   const usePasteFallback = !!target.usePasteFallback;
   const baseUrl = target.baseUrl || '';
 

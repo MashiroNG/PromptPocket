@@ -1,6 +1,5 @@
 const assert = require('node:assert/strict');
 
-require('../src/shared/sidepanel-logic.js');
 const routing = require('../src/shared/injection-routing.js');
 
 async function run() {

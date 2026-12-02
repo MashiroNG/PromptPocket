@@ -4,6 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+const manifest = JSON.parse(source('manifest.json'));
 const event = () => ({ listeners: [], addListener(fn) { this.listeners.push(fn); } });
 
 async function run() {
@@ -57,9 +58,8 @@ async function run() {
       storage: { onChanged: event() }
     }
   });
-  vm.runInContext(source('src/shared/sidepanel-logic.js'), content);
-  vm.runInContext(source('src/shared/injection-routing.js'), content);
-  vm.runInContext(source('src/content.js'), content);
+  const scripts = manifest.content_scripts.find(entry => entry.js.includes('src/content.js')).js;
+  for (const script of scripts) vm.runInContext(source(script), content);
   vm.runInContext(`
     let restored = 0;
     ensureQuickLauncherForCurrentComposer = () => { restored++; };

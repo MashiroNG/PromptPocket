@@ -1,15 +1,16 @@
 (function (root, factory) {
-  const api = factory(root);
+  const platform = typeof module === 'object' && module.exports
+    ? require('./composer-platform.js')
+    : root.PromptPocketComposerPlatform;
+  const api = factory(root, platform.getPlatformFromHostname);
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) root.PromptPocketInjectionRouting = api;
-})(typeof self !== 'undefined' ? self : globalThis, function (root) {
+})(typeof self !== 'undefined' ? self : globalThis, function (root, getPlatformFromHostname) {
   let fallbackRequestId = 0;
 
   function getPlatformFromUrl(url) {
     try {
-      const logic = root && root.PromptPocketLogic;
-      if (!logic || typeof logic.getPromptPocketPlatform !== 'function') return '';
-      return logic.getPromptPocketPlatform(new URL(String(url || '')).hostname || '');
+      return getPlatformFromHostname(new URL(String(url || '')).hostname || '');
     } catch (error) {
       return '';
     }
