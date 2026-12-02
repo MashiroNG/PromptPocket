@@ -7,8 +7,6 @@ const FLOAT_COMMAND_PANEL_ID = 'simplest-prompt-command-panel';
 const QUICK_LAUNCHER_ID = 'simplest-prompt-quick-launcher';
 const QUICK_PANEL_ID = 'simplest-prompt-quick-panel';
 const QUICK_STYLE_ID = 'simplest-prompt-quick-style';
-const SAVE_MODAL_HOST_ID = 'simplest-prompt-save-modal';
-const SAVE_MODAL_MESSAGE_SOURCE = 'promptpocket-save-selection';
 let floatHideTimer = null;
 let extensionFeaturesActive = true;
 let quickActiveEditor = null;
@@ -43,7 +41,7 @@ function deactivateExtensionFeatures() {
   extensionFeaturesActive = false;
   removeFloatButton();
   removeQuickPromptUi();
-  closeSaveSelectionModal();
+  PromptPocketSaveSelectionOverlay.close();
 }
 
 const injectionMessageHandler = PromptPocketInjectionRouting.createInjectionMessageHandler(
@@ -202,93 +200,6 @@ function sendContentRuntimeMessage(message, defaultError) {
   });
 }
 
-function closeSaveSelectionModal() {
-  const host = document.getElementById(SAVE_MODAL_HOST_ID);
-  if (host) host.remove();
-}
-
-function createSaveSelectionModal(theme) {
-  closeSaveSelectionModal();
-
-  const safeTheme = theme === 'dark' ? 'dark' : 'light';
-  const host = document.createElement('div');
-  host.id = SAVE_MODAL_HOST_ID;
-  const shadow = host.attachShadow({ mode: 'open' });
-  const style = document.createElement('style');
-  style.textContent = `
-    :host {
-      all: initial;
-      position: fixed;
-      inset: 0;
-      z-index: 2147483647;
-      display: block;
-      font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
-    }
-    .backdrop {
-      position: absolute;
-      inset: 0;
-      display: grid;
-      place-items: center;
-      padding: 14px;
-      background: rgba(2, 2, 2, 0.44);
-      backdrop-filter: blur(3px);
-      animation: backdrop-in 160ms ease-out both;
-    }
-    .dialog {
-      width: min(640px, calc(100vw - 28px));
-      height: min(618px, calc(100vh - 28px));
-      overflow: hidden;
-      border: 1px solid rgba(248, 248, 248, 0.16);
-      border-radius: 18px;
-      background: ${safeTheme === 'light' ? '#f3f6fa' : '#111315'};
-      box-shadow: 0 30px 90px rgba(0, 0, 0, 0.32), 0 8px 28px rgba(0, 0, 0, 0.2);
-      animation: dialog-in 190ms cubic-bezier(.2,.85,.25,1) both;
-    }
-    iframe {
-      width: 100%;
-      height: 100%;
-      display: block;
-      border: 0;
-      background: transparent;
-    }
-    @keyframes backdrop-in {
-      from { opacity: 0; }
-      to { opacity: 1; }
-    }
-    @keyframes dialog-in {
-      from { transform: translateY(10px) scale(0.985); }
-      to { transform: translateY(0) scale(1); }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .backdrop,
-      .dialog { animation-duration: 0.01ms; }
-    }
-  `;
-
-  const backdrop = document.createElement('div');
-  backdrop.className = 'backdrop';
-  const dialog = document.createElement('div');
-  dialog.className = 'dialog';
-  dialog.setAttribute('role', 'dialog');
-  dialog.setAttribute('aria-modal', 'true');
-  dialog.setAttribute('aria-label', '保存提示词');
-  const frame = document.createElement('iframe');
-  frame.title = '保存提示词';
-  const frameUrl = new URL(chrome.runtime.getURL('src/save-selection/save-selection.html'));
-  frameUrl.searchParams.set('theme', safeTheme);
-  frameUrl.searchParams.set('embedded', '1');
-  frame.src = frameUrl.href;
-
-  dialog.appendChild(frame);
-  backdrop.appendChild(dialog);
-  shadow.append(style, backdrop);
-  backdrop.addEventListener('click', event => {
-    if (event.target === backdrop) closeSaveSelectionModal();
-  });
-  document.documentElement.appendChild(host);
-  removeFloatButton();
-}
-
 async function openSaveSelectionModal(selectionText) {
   const text = String(selectionText || '').trim();
   if (!text) throw new Error('没有可保存的选中文本');
@@ -296,23 +207,9 @@ async function openSaveSelectionModal(selectionText) {
     { action: 'prepareSaveSelection', text },
     '准备保存提示词失败'
   );
-  createSaveSelectionModal(prepared.theme);
+  PromptPocketSaveSelectionOverlay.open(prepared.theme);
+  removeFloatButton();
 }
-
-window.addEventListener('message', event => {
-  const data = event.data;
-  if (!data || data.source !== SAVE_MODAL_MESSAGE_SOURCE || data.action !== 'close') return;
-  const host = document.getElementById(SAVE_MODAL_HOST_ID);
-  const frame = host && host.shadowRoot && host.shadowRoot.querySelector('iframe');
-  if (!frame || event.source !== frame.contentWindow) return;
-  closeSaveSelectionModal();
-});
-
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && document.getElementById(SAVE_MODAL_HOST_ID)) {
-    closeSaveSelectionModal();
-  }
-}, true);
 
 function createSelectionFloatButton(id, text, isPrimary = false) {
   const button = document.createElement('button');
@@ -751,12 +648,11 @@ function isPromptPocketUiTarget(target) {
     ? target
     : target && target.parentElement;
   if (!element || !element.closest) return false;
-  return !!element.closest([
+  return PromptPocketSaveSelectionOverlay.ownsTarget(element) || !!element.closest([
     `#${FLOAT_WRAP_ID}`,
     `#${FLOAT_COMMAND_PANEL_ID}`,
     `#${QUICK_LAUNCHER_ID}`,
-    `#${QUICK_PANEL_ID}`,
-    `#${SAVE_MODAL_HOST_ID}`
+    `#${QUICK_PANEL_ID}`
   ].join(','));
 }
 

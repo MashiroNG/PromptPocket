@@ -26,6 +26,7 @@
         "src/shared/composer-platform.js",
         "src/shared/injection-routing.js",
         "src/selection-enhancement.js",
+        "src/save-selection/save-selection-overlay.js",
         "src/content.js"
       ],
       "all_frames": true,
