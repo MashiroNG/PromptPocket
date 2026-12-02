@@ -116,43 +116,9 @@ PromptPocket 是一个为 ChatGPT 网页版优化的本地提示词管理 Chrome
 
 ## 项目结构
 
-```text
-PromptPocket/
-├── manifest.json              # 扩展入口配置
-├── src/
-│   ├── background.js          # 后台菜单、消息及保存逻辑
-│   ├── content.js             # 网页选区保存和快捷输入
-│   ├── selection-enhancement.js # 选区快照、预览和确认替换
-│   ├── shared/                # 后台、网页和侧边栏共用逻辑
-│   │   ├── sidepanel-logic.js
-│   │   ├── storage-migrations.js
-│   │   ├── folder-store.js
-│   │   ├── folder-message-contract.js
-│   │   ├── injection-routing.js
-│   │   └── prompt-enhancement.js # 配置校验和后台模型请求
-│   ├── sidepanel/             # 侧边栏页面、样式及交互
-│   │   ├── sidepanel.html
-│   │   ├── sidepanel.css
-│   │   ├── sidepanel.js
-│   │   ├── sidepanel-runtime.js
-│   │   ├── sidepanel-save-logic.js
-│   │   └── prompt-enhancement-settings.js # 模型配置界面
-│   └── save-selection/        # 选区保存页及首帧主题
-│       ├── save-selection.html
-│       ├── save-selection.css
-│       ├── save-selection.js
-│       └── save-selection-theme.js
-├── icons/                     # 扩展图标
-├── tests/                     # 11 个 Node.js 行为测试文件
-├── scripts/release.ps1         # 版本检查、归档及发布
-├── package.json               # 测试命令，无第三方依赖
-├── README.md
-├── LICENSE
-├── .gitignore
-└── .gitattributes
-```
+`manifest.json` 位于仓库根目录，Chrome 直接从这里加载扩展。`src/` 按后台、网页、侧栏、保存页和共享模块组织。`tests/` 包含 Node.js 行为测试和浏览器原生编辑测试页。
 
-运行文件集中在 `src/`，按页面和共享用途分类，保留原文件名及普通脚本加载方式。`manifest.json` 必须留在根目录；安装时仍选择项目根目录，无需编译或新增构建步骤。
+模块入口、依赖方向和状态所有权见 [架构地图](docs/architecture.md)。治理进度、决策和待确认事项见 [架构治理](docs/governance.md)。
 
 ## 开发与维护
 
@@ -170,9 +136,7 @@ powershell -NoProfile -File scripts/release.ps1
 
 发布需要干净的 Git 工作区、Git、Node.js 和 GitHub 凭据。脚本会验证并打包当前提交，再创建本地标签。默认要求本地 `main` 指向该提交（可用 `-Branch` 指定其他分支），推送该提交和标签，再创建 GitHub Release。可选的 `-Version` 只用于核对版本；`-SkipPush -SkipRelease` 仍会生成 ZIP 和本地标签，不是只读检查。
 
-`npm test` 覆盖提示词处理、文件夹存储、数据迁移、保存冲突、输入注入消息、主题记忆、侧边栏与悬浮按钮联动，以及增强流式解析、取消和密钥保护；流式解析检查 LF、CRLF、CR 三种换行的逐字节分块。用 Chrome 打开 `tests/selection-enhancement.browser.html` 并点击“运行检查”，检查真实 textarea/input 的选区替换、输入事件、撤销与重做；原生编辑行为不由 Node.js 替身模拟。
-
-待确认：`src/background.js` 仍监听旧 `quickAccessData` 存储项，但本仓库没有写入方；可能用于旧版本数据变更通知，暂时保留。
+`npm test` 检查 Chrome 脚本语法与入口路径，自动运行 `tests/` 下的 `*.test.js`。测试覆盖旧数据迁移、文件夹写入冲突、快捷输入、侧栏显隐、保存页主题、模型设置和增强流式响应。打开 `tests/selection-enhancement.browser.html` 并点击“运行检查”，可在 Chrome 中验证真实 textarea/input 的选区替换、输入事件、撤销与重做。
 
 ## 权限说明
 
