@@ -18,10 +18,6 @@
     return path === '/' || path === '';
   }
 
-  function isGeminiConversationContext({ hostname = '' } = {}) {
-    return getPlatformFromHostname(hostname) === 'gemini';
-  }
-
   function computeQuickLauncherPosition({
     composerRect,
     buttonRect,
@@ -50,9 +46,7 @@
 
   const api = {
     getPlatformFromHostname,
-    isChatGptPlanPath,
     isChatGptConversationContext,
-    isGeminiConversationContext,
     computeQuickLauncherPosition
   };
 

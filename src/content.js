@@ -525,12 +525,6 @@ function pageTextMatches(selectors, pattern) {
   return false;
 }
 
-function isChatGptPlanPage() {
-  if (!isChatGptPage()) return false;
-  if (PromptPocketComposerPlatform.isChatGptPlanPath(location.pathname || '')) return true;
-  return pageTextMatches('main h1, main h2, main h3, [role="main"] h1, [role="main"] h2, [role="main"] h3, h1, h2', /升级套餐|升级至\s*Pro|Upgrade plan|Upgrade to Pro|Plans/i);
-}
-
 function isChatGptConversationPage() {
   return PromptPocketComposerPlatform.isChatGptConversationContext({
     hostname: location.hostname || '',
@@ -540,12 +534,7 @@ function isChatGptConversationPage() {
 }
 
 function isQuickPromptConversationPage() {
-  const adapter = getActiveAdapter();
-  if (!adapter) return false;
-  if (adapter.name === 'gemini') {
-    return PromptPocketComposerPlatform.isGeminiConversationContext({ hostname: location.hostname || '' });
-  }
-  return true;
+  return !!getActiveAdapter();
 }
 
 function isTextInput(el) {
@@ -559,9 +548,11 @@ function isEditable(el) {
 }
 
 function findEditableFromTarget(target) {
+  const element = target?.nodeType === Node.ELEMENT_NODE ? target : target?.parentElement;
+  if (!element?.closest || isPromptPocketUiTarget(element)) return null;
   for (const adapter of getActiveAdapters()) {
-    const editable = adapter.findEditableFromTarget(target);
-    if (isEditable(editable)) return editable;
+    const editable = adapter.findEditableFromElement(element);
+    if (editable) return editable;
   }
   return null;
 }
@@ -638,11 +629,8 @@ const PLATFORM_ADAPTERS = [
     name: 'chatgpt',
     isPage: isChatGptPage,
     isConversationPage: isChatGptConversationPage,
-    findEditableFromTarget(target) {
-      const start = target && target.nodeType === Node.ELEMENT_NODE ? target : target && target.parentElement;
-      if (!start || !start.closest) return null;
-      if (isPromptPocketUiTarget(start)) return null;
-      const editable = start.closest('#prompt-textarea, [data-testid="composer-input"], textarea, input, [contenteditable="true"]');
+    findEditableFromElement(element) {
+      const editable = element.closest('#prompt-textarea, [data-testid="composer-input"], textarea, input, [contenteditable="true"]');
       return isEditable(editable) ? editable : null;
     },
     looksLikeComposer(el) {
@@ -661,10 +649,10 @@ const PLATFORM_ADAPTERS = [
       }
       return rect.width > 180 && rect.height > 20 && !!findLikelyComposerContainer(el);
     },
-    findCurrentComposer() {
+    findCurrentComposer(preferredEditor, readAnchorRect) {
       const active = document.activeElement;
       if (this.looksLikeComposer(active)) return active;
-      if (this.looksLikeComposer(quickActiveEditor)) return quickActiveEditor;
+      if (this.looksLikeComposer(preferredEditor)) return preferredEditor;
       const selectors = [
         '#prompt-textarea',
         '[data-testid="composer-input"]',
@@ -685,11 +673,10 @@ const PLATFORM_ADAPTERS = [
         }
       }
       if (candidates.length === 0) return null;
-      const launcher = document.getElementById(QUICK_LAUNCHER_ID);
-      const launcherRect = launcher && launcher.getBoundingClientRect();
+      const launcherRect = readAnchorRect();
       return candidates.sort((a, b) => {
-        if (a === quickActiveEditor) return -1;
-        if (b === quickActiveEditor) return 1;
+        if (a === preferredEditor) return -1;
+        if (b === preferredEditor) return 1;
         const aRect = a.getBoundingClientRect();
         const bRect = b.getBoundingClientRect();
         if (launcherRect) {
@@ -704,9 +691,6 @@ const PLATFORM_ADAPTERS = [
       if (!editor || !editor.closest) return editor;
       return editor.closest('[data-testid="composer-input-container"], form') || editor;
     },
-    getActionCenterY(editor) {
-      return getActionCenterYFromFrame(this.getComposerFrame(editor));
-    },
     insertText(editor, text) {
       if (editor.tagName === 'TEXTAREA' || isTextInput(editor)) return insertNativeText(editor, text);
       return insertContentEditableText(editor, text);
@@ -716,16 +700,13 @@ const PLATFORM_ADAPTERS = [
     name: 'gemini',
     isPage: isGeminiPage,
     isConversationPage: isGeminiPage,
-    findEditableFromTarget(target) {
-      const start = target && target.nodeType === Node.ELEMENT_NODE ? target : target && target.parentElement;
-      if (!start || !start.closest) return null;
-      if (isPromptPocketUiTarget(start)) return null;
-      const richTextarea = start.closest('rich-textarea');
+    findEditableFromElement(element) {
+      const richTextarea = element.closest('rich-textarea');
       if (richTextarea) {
         const editor = richTextarea.querySelector('.ql-editor[contenteditable="true"], .ql-editor, [contenteditable="true"]');
         if (isEditable(editor)) return editor;
       }
-      const editable = start.closest('.ql-editor, [contenteditable="true"], textarea, input');
+      const editable = element.closest('.ql-editor, [contenteditable="true"], textarea, input');
       return isEditable(editable) ? editable : null;
     },
     looksLikeComposer(el) {
@@ -744,9 +725,6 @@ const PLATFORM_ADAPTERS = [
     },
     getComposerFrame(editor) {
       return getGeminiComposerFrame(editor);
-    },
-    getActionCenterY(editor) {
-      return getActionCenterYFromFrame(this.getComposerFrame(editor));
     },
     insertText(editor, text) {
       if (editor.tagName === 'TEXTAREA' || isTextInput(editor)) return insertNativeText(editor, text);
@@ -778,9 +756,12 @@ function looksLikeQuickComposer(el) {
   return !!getAdapterForEditor(el);
 }
 
-function findCurrentQuickComposer() {
-  const adapter = getActiveAdapter();
-  return adapter ? adapter.findCurrentComposer() : null;
+function readQuickLauncherRect() {
+  return document.getElementById(QUICK_LAUNCHER_ID)?.getBoundingClientRect();
+}
+
+function findCurrentComposer(adapter = getActiveAdapter()) {
+  return adapter?.findCurrentComposer(quickActiveEditor, readQuickLauncherRect) ?? null;
 }
 
 function ensureQuickLauncherForCurrentComposer() {
@@ -792,7 +773,7 @@ function ensureQuickLauncherForCurrentComposer() {
     return;
   }
 
-  const editor = findCurrentQuickComposer();
+  const editor = findCurrentComposer();
   if (!editor) {
     if (!panel) removeQuickPromptUi();
     return;
@@ -870,7 +851,7 @@ function getActionCenterYFromFrame(frame) {
 
 function getComposerActionCenterY(editor) {
   const adapter = getAdapterForEditor(editor);
-  return adapter ? adapter.getActionCenterY(editor) : null;
+  return adapter ? getActionCenterYFromFrame(adapter.getComposerFrame(editor)) : null;
 }
 
 function scheduleQuickLauncherPosition(editor) {
@@ -1435,7 +1416,7 @@ function replaceGeminiComposerText(editor, text) {
 }
 
 function insertPromptIntoComposer(text) {
-  const editor = looksLikeQuickComposer(quickActiveEditor) ? quickActiveEditor : findCurrentQuickComposer();
+  const editor = looksLikeQuickComposer(quickActiveEditor) ? quickActiveEditor : findCurrentComposer();
   const adapter = getAdapterForEditor(editor);
   if (!editor || !adapter) return;
   editor.focus();
@@ -1542,11 +1523,11 @@ function findGeminiEditors() {
 
 async function waitForComposer(adapter, timeoutMs) {
   const start = Date.now();
-  let editor = adapter && adapter.findCurrentComposer();
+  let editor = findCurrentComposer(adapter);
   if (editor) return editor;
   return new Promise((resolve) => {
     const observer = new MutationObserver(() => {
-      editor = adapter && adapter.findCurrentComposer();
+      editor = findCurrentComposer(adapter);
       if (editor) {
         observer.disconnect();
         resolve(editor);
@@ -1558,7 +1539,7 @@ async function waitForComposer(adapter, timeoutMs) {
     observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
     setTimeout(() => {
       observer.disconnect();
-      resolve(adapter && adapter.findCurrentComposer());
+      resolve(findCurrentComposer(adapter));
     }, timeoutMs);
   });
 }

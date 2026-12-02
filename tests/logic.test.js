@@ -278,7 +278,6 @@ function titles(entries) {
   assert.equal(composerPlatform.isChatGptConversationContext({ hostname: 'chatgpt.com', pathname: '/g/g-abc/c/def', hasPlanText: false }), true);
   assert.equal(composerPlatform.isChatGptConversationContext({ hostname: 'chatgpt.com', pathname: '/pricing', hasPlanText: false }), false);
   assert.equal(composerPlatform.isChatGptConversationContext({ hostname: 'chatgpt.com', pathname: '/', hasPlanText: true }), false);
-  assert.equal(composerPlatform.isGeminiConversationContext({ hostname: 'gemini.google.com', pathname: '/app' }), true);
 }
 
 {
