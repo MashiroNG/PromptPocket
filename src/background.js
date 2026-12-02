@@ -433,16 +433,27 @@ async function buildAiOnSelectionMenu() {
   });
 }
 
-function showToast(message) {
+function isInternalPage(url) {
+  return /^(chrome|chrome-extension|devtools|edge|about|centbrowser):/i.test(url || '');
+}
+
+async function getActiveTab() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab;
+}
+
+function showToast(message, success = true) {
+  const showBadge = () => {
+    chrome.action.setBadgeText({ text: success ? '✓' : '!' });
+    chrome.action.setBadgeBackgroundColor({ color: success ? '#22c55e' : '#dc2626' });
+    setTimeout(() => chrome.action.setBadgeText({ text: '' }), 2000);
+  };
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    if (clearRuntimeError()) return;
     const tab = tabs[0];
     if (!tab || !tab.id) return;
-    const url = tab.url || '';
-    const restricted = /^(chrome|chrome-extension|devtools|edge|about):/i.test(url);
-    if (restricted) {
-      chrome.action.setBadgeText({ text: '✓' });
-      chrome.action.setBadgeBackgroundColor({ color: '#22c55e' });
-      setTimeout(() => chrome.action.setBadgeText({ text: '' }), 2000);
+    if (isInternalPage(tab.url)) {
+      showBadge();
       return;
     }
     chrome.scripting.executeScript({
@@ -455,31 +466,31 @@ function showToast(message) {
         setTimeout(() => el.remove(), 2500);
       },
       args: [message]
-    }).catch(() => {
-      chrome.action.setBadgeText({ text: '✓' });
-      chrome.action.setBadgeBackgroundColor({ color: '#22c55e' });
-      setTimeout(() => chrome.action.setBadgeText({ text: '' }), 2000);
-    });
+    }).catch(showBadge);
   });
 }
 
 async function copyToClipboard(text) {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tab && tab.id && tab.url && !/^(chrome|chrome-extension|devtools|edge|about):/i.test(tab.url)) {
+  const tab = await getActiveTab();
+  if (tab && tab.id && tab.url && !isInternalPage(tab.url)) {
     try {
-      await chrome.scripting.executeScript({
+      const [injection] = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        func: (t) => navigator.clipboard && navigator.clipboard.writeText(t),
+        func: async (t) => {
+          if (typeof navigator.clipboard?.writeText !== 'function') return false;
+          await navigator.clipboard.writeText(t);
+          return true;
+        },
         args: [text]
       });
-      return true;
+      if (injection?.result === true) return true;
     } catch (e) {
-      // fallback: try worker clipboard if permitted
+      // The page can reject clipboard access; try the worker clipboard next.
     }
   }
   try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText)
-      await navigator.clipboard.writeText(text);
+    if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') return false;
+    await navigator.clipboard.writeText(text);
     return true;
   } catch (e) {
     return false;
@@ -513,26 +524,30 @@ function buildTargetUrl(baseUrl, queryParam, text) {
   return trimmed + joiner + prefix + encodeURIComponent(text);
 }
 
-function waitForTabComplete(tabId, timeoutMs) {
+function waitForTabLoad(tabId, timeoutMs) {
   return new Promise((resolve) => {
-    let done = false;
-    const timeout = setTimeout(() => {
-      if (done) return;
-      done = true;
-      chrome.tabs.onUpdated.removeListener(listener);
-      resolve(false);
-    }, timeoutMs || 12000);
-    const listener = (id, info) => {
-      if (id !== tabId) return;
-      if (info.status === 'complete') {
-        if (done) return;
-        done = true;
-        clearTimeout(timeout);
-        chrome.tabs.onUpdated.removeListener(listener);
-        resolve(true);
-      }
+    let finished = false;
+    const finish = (canPaste) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeout);
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      chrome.tabs.onRemoved.removeListener(onRemoved);
+      resolve(canPaste);
     };
-    chrome.tabs.onUpdated.addListener(listener);
+    const onUpdated = (id, info) => {
+      if (id === tabId && info.status === 'complete') finish(true);
+    };
+    const onRemoved = id => {
+      if (id === tabId) finish(false);
+    };
+    // The page may accept the paste even if it hasn't finished loading.
+    const timeout = setTimeout(() => finish(true), timeoutMs);
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    chrome.tabs.onRemoved.addListener(onRemoved);
+    chrome.tabs.get(tabId).then(tab => {
+      if (tab.status === 'complete') finish(true);
+    }, () => finish(false));
   });
 }
 
@@ -547,12 +562,12 @@ async function handleAiOnSelectionClick(promptId, targetId, selectionText) {
   const baseUrl = target.baseUrl || '';
 
   if (usePasteFallback) {
-    await copyToClipboard(composed);
+    const copied = await copyToClipboard(composed);
     const tab = await chrome.tabs.create({ url: baseUrl, active: true });
-    if (!tab || !tab.id) return;
-    await waitForTabComplete(tab.id, 15000);
-    const pasted = await tryAutoPasteInTab(tab.id, composed, undefined, baseUrl);
-    showToast(pasted ? '已粘贴' : '已复制，请按 Ctrl+V 粘贴');
+    const pasted = tab?.id && await waitForTabLoad(tab.id, 15000)
+      && await tryAutoPasteInTab(tab.id, composed, undefined, baseUrl);
+    if (pasted) showToast('已粘贴');
+    else showCopyResult(copied);
     return;
   }
 
@@ -572,55 +587,24 @@ function sendMessageWithRetry(tabId, message, attempts, delayMs, frameId) {
   );
 }
 
-async function copyPromptFallback(text, url) {
-  const restricted = /^(chrome|chrome-extension|devtools|edge|about|centbrowser):/i.test(url || '');
-  if (restricted) {
-    showToast('浏览器内部页面不可用，请切换到普通网页');
-    return false;
-  }
-  const ok = await copyToClipboard(text);
-  showToast(ok ? '已复制，请按 Ctrl+V 粘贴' : '复制失败');
-  return ok;
+function showCopyResult(copied) {
+  showToast(copied ? '已复制，请按 Ctrl+V 粘贴' : '复制失败', copied);
 }
 
-async function handlePromptCopy(promptId, text) {
+async function deliverPrompt(text, tab, frameId) {
   const { autoPaste } = await migratedStorage.get({ autoPaste: false });
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const tabId = tab && tab.id;
-  const url = tab && tab.url || '';
-  const restricted = /^(chrome|chrome-extension|devtools|edge|about|centbrowser):/i.test(url);
-
-  if (autoPaste && tabId && !restricted) {
-    const pasted = await tryAutoPasteInTab(tabId, text, undefined, url);
-    if (pasted) {
-      showToast('已粘贴');
-      return;
-    }
-  }
-  await copyPromptFallback(text, url);
-}
-
-async function handleSelectionCommandCopy(text, tab, frameId) {
-  const { autoPaste } = await migratedStorage.get({ autoPaste: false });
-  const activeTab = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
-  const tabId = activeTab && activeTab.id;
-  const url = activeTab && activeTab.url || '';
-  const restricted = /^(chrome|chrome-extension|devtools|edge|about|centbrowser):/i.test(url);
-
-  if (autoPaste && tabId && !restricted) {
-    const pasted = await tryAutoPasteInTab(tabId, text, frameId, url);
-    if (pasted) {
-      showToast('已粘贴');
-      return { pasted: true };
-    }
-  }
-  if (restricted) {
-    showToast('浏览器内部页面不可用，请切换到普通网页');
+  const url = tab?.url;
+  if (isInternalPage(url)) {
+    showToast('浏览器内部页面不可用，请切换到普通网页', false);
     return { pasted: false, copied: false };
   }
-  const ok = await copyToClipboard(text);
-  showToast(ok ? '已复制，请按 Ctrl+V 粘贴' : '复制失败');
-  return { pasted: false, copied: ok };
+  if (autoPaste && await tryAutoPasteInTab(tab?.id, text, frameId, url)) {
+    showToast('已粘贴');
+    return { pasted: true, copied: false };
+  }
+  const copied = await copyToClipboard(text);
+  showCopyResult(copied);
+  return { pasted: false, copied };
 }
 
 async function getSidePanelState(windowId) {
@@ -648,7 +632,9 @@ chrome.sidePanel.onClosed.addListener(info => notifySidePanelState(info, false))
 let debounceTimer;
 function debouncedRebuild() {
   clearTimeout(debounceTimer);
-  debounceTimer = setTimeout(buildContextMenu, 300);
+  debounceTimer = setTimeout(() => buildContextMenu().catch(error => {
+    console.warn('PromptPocket context menu rebuild failed:', error);
+  }), 300);
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -675,8 +661,10 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     return;
   }
   if (id === 'rcp_refresh') {
-    await buildContextMenu();
-    showToast('菜单已刷新');
+    await buildContextMenu().then(
+      () => showToast('菜单已刷新'),
+      () => showToast('菜单刷新失败', false)
+    );
     return;
   }
   if (id === SAVE_SELECTION_ID) {
@@ -709,19 +697,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     const folders = await getFolders();
     const found = findPromptById(folders, promptMatch);
     if (found) {
-      const { prompt } = found;
-      const { autoPaste } = await migratedStorage.get({ autoPaste: false });
-      const url = tab && tab.url || '';
-      const restricted = /^(chrome|chrome-extension|devtools|edge|about|centbrowser):/i.test(url);
-      if (autoPaste && tab && tab.id && !restricted) {
-        const pasted = await tryAutoPasteInTab(tab.id, prompt.text, info.frameId, url);
-        if (pasted) {
-          showToast('已粘贴');
-          return;
-        }
-      }
-      await copyPromptFallback(prompt.text, url);
-      return;
+      await deliverPrompt(found.prompt.text, tab, info.frameId);
     }
   }
 });
@@ -760,18 +736,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.action === 'usePrompt') {
-    handlePromptCopy(msg.promptId || '', msg.text || '').then(() => sendResponse({ success: true })).catch(e => sendResponse({ success: false, error: e.message }));
+    getActiveTab().then(tab => deliverPrompt(msg.text || '', tab))
+      .then(({ pasted, copied }) => sendResponse({ success: pasted || copied }))
+      .catch(e => sendResponse({ success: false, error: e.message }));
     return true;
   }
   if (msg.action === 'useSelectionCommand') {
     const tab = sender && sender.tab || null;
-    handleSelectionCommandCopy(msg.text || '', tab, sender && sender.frameId).then(result => {
-      sendResponse({ success: true, pasted: !!(result && result.pasted), copied: !!(result && result.copied) });
-    }).catch(e => sendResponse({ success: false, error: e.message }));
+    Promise.resolve(tab || getActiveTab()).then(target => deliverPrompt(msg.text || '', target, sender && sender.frameId))
+      .then(result => sendResponse({ success: true, ...result }))
+      .catch(e => sendResponse({ success: false, error: e.message }));
     return true;
   }
   if (msg.action === 'rebuildMenu') {
-    buildContextMenu().then(() => sendResponse({ success: true }));
+    buildContextMenu().then(() => sendResponse({ success: true }))
+      .catch(e => sendResponse({ success: false, error: e.message }));
     return true;
   }
   if (msg.action === 'enableAutoPaste') {
@@ -783,7 +762,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.action === 'getAutoPaste') {
-    migratedStorage.get({ autoPaste: false }).then(o => sendResponse({ autoPaste: o.autoPaste }));
+    migratedStorage.get({ autoPaste: false }).then(o => sendResponse({ autoPaste: o.autoPaste }))
+      .catch(e => sendResponse({ autoPaste: false, error: e.message }));
     return true;
   }
 });
