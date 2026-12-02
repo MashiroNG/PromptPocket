@@ -21,7 +21,6 @@ let promptBackups = [];
 const DEFAULT_FOLDER_NAME = '收件箱';
 const QUICK_SCOPE_MODES = new Set(['all', 'pinned', 'folder']);
 const PROMPT_BACKUPS_KEY = 'promptBackups';
-const MAX_PROMPT_BACKUPS = 20;
 const promptLibrary = globalThis.PromptPocketPromptLibrary;
 
 async function closeSidePanelFromShortcut() {
@@ -1440,59 +1439,32 @@ function exportToJson() {
   downloadJson(folders, 'PromptPocket-' + new Date().toISOString().slice(0, 10) + '.json');
 }
 
-function normalizePromptBackups(backups) {
-  return promptLibrary.normalizePromptBackups(backups, { maxBackups: MAX_PROMPT_BACKUPS });
-}
-
 async function loadPromptBackups() {
   const saved = await chrome.storage.local.get({ [PROMPT_BACKUPS_KEY]: [] });
-  const normalized = normalizePromptBackups(saved[PROMPT_BACKUPS_KEY]);
+  const normalized = promptLibrary.normalizePromptBackups(saved[PROMPT_BACKUPS_KEY]);
   promptBackups = normalized;
   if (JSON.stringify(normalized) !== JSON.stringify(saved[PROMPT_BACKUPS_KEY] || [])) {
     await savePromptBackups(normalized);
   }
-  return promptBackups;
 }
 
-async function savePromptBackups(nextBackups = promptBackups) {
+async function savePromptBackups(nextBackups) {
   await chrome.storage.local.set({ [PROMPT_BACKUPS_KEY]: nextBackups });
   promptBackups = nextBackups;
 }
 
 async function createStoredPromptBackup(source) {
-  const result = promptLibrary.addPromptBackup(promptBackups, folders, source, {
-    idFactory: uuid,
-    maxBackups: MAX_PROMPT_BACKUPS
-  });
+  const result = promptLibrary.addPromptBackup(promptBackups, folders, source, { idFactory: uuid });
   await savePromptBackups(result.backups);
   renderBackupCenter();
-  return result.backup;
 }
 
-async function backupBeforeImport() {
-  downloadJson(folders, 'PromptPocket-导入前备份-' + formatBackupTime() + '.json');
+async function backUpBeforeFolderChange(source) {
+  downloadJson(folders, 'PromptPocket-' + getBackupSourceLabel(source) + '备份-' + formatBackupTime() + '.json');
   try {
-    await createStoredPromptBackup('import');
+    await createStoredPromptBackup(source);
   } catch (error) {
-    console.error('Failed to store import backup', error);
-  }
-}
-
-async function backupBeforeCleanup() {
-  downloadJson(folders, 'PromptPocket-清理前备份-' + formatBackupTime() + '.json');
-  try {
-    await createStoredPromptBackup('cleanup');
-  } catch (error) {
-    console.error('Failed to store cleanup backup', error);
-  }
-}
-
-async function backupBeforeRestore() {
-  downloadJson(folders, 'PromptPocket-恢复前备份-' + formatBackupTime() + '.json');
-  try {
-    await createStoredPromptBackup('restore');
-  } catch (error) {
-    console.error('Failed to store restore backup', error);
+    console.error(`Failed to store ${source} backup`, error);
   }
 }
 
@@ -1581,7 +1553,7 @@ async function cleanupEmptyPrompts() {
   const report = getCleanupReport();
   if (report.empty.length === 0) return;
   if (!confirm('确定删除 ' + report.empty.length + ' 条空内容提示词吗？清理前会自动下载备份。')) return;
-  await backupBeforeCleanup();
+  await backUpBeforeFolderChange('cleanup');
   const deletePrompts = new Set(report.empty.map(({ prompt }) => prompt));
   folders.forEach(folder => {
     folder.prompts = (folder.prompts || []).filter(prompt => !deletePrompts.has(prompt));
@@ -1597,7 +1569,7 @@ async function cleanupDuplicatePrompts() {
   const report = getCleanupReport();
   if (report.duplicateExtras === 0) return;
   if (!confirm('确定删除 ' + report.duplicateExtras + ' 条重复提示词吗？每组会保留第一条，清理前会自动下载备份。')) return;
-  await backupBeforeCleanup();
+  await backUpBeforeFolderChange('cleanup');
   const deletePrompts = new Set();
   report.duplicateGroups.forEach(group => {
     group.slice(1).forEach(({ prompt }) => deletePrompts.add(prompt));
@@ -1648,7 +1620,7 @@ function renderBackupCenter() {
   const totalPrompts = promptBackups.reduce((sum, backup) => sum + (backup.promptCount || 0), 0);
   summaryEl.innerHTML = [
     `<div class="cleanup-stat"><strong>${promptBackups.length}</strong>本地备份</div>`,
-    `<div class="cleanup-stat"><strong>${MAX_PROMPT_BACKUPS}</strong>最多保留</div>`,
+    `<div class="cleanup-stat"><strong>${promptLibrary.MAX_PROMPT_BACKUPS}</strong>最多保留</div>`,
     `<div class="cleanup-stat"><strong>${latest ? formatBackupDisplayTime(latest.createdAt) : '-'}</strong>最近备份</div>`,
     `<div class="cleanup-stat"><strong>${totalPrompts}</strong>备份提示词</div>`
   ].join('');
@@ -1694,7 +1666,7 @@ async function restorePromptBackup(backupId, mode) {
   const actionLabel = replacing ? '覆盖恢复' : '合并恢复';
   if (!confirm(`确定${actionLabel}这份备份吗？恢复前会自动下载并保存当前数据备份。`)) return;
 
-  await backupBeforeRestore();
+  await backUpBeforeFolderChange('restore');
   const imported = normalizeImportedFolders(backup.folders);
   if (replacing) {
     folders = imported;
@@ -1723,7 +1695,7 @@ async function deletePromptBackup(backupId) {
   const backup = getPromptBackupById(backupId);
   if (!backup) return;
   if (!confirm('确定删除这份本地备份吗？')) return;
-  const nextBackups = promptLibrary.deletePromptBackup(promptBackups, backupId, { maxBackups: MAX_PROMPT_BACKUPS });
+  const nextBackups = promptLibrary.deletePromptBackup(promptBackups, backupId);
   await savePromptBackups(nextBackups);
   renderBackupCenter();
 }
@@ -1900,7 +1872,7 @@ function getSelectedImportMode() {
 
 async function importNormalizedFolders(imported, mode = 'merge') {
   try {
-    await backupBeforeImport();
+    await backUpBeforeFolderChange('import');
     let message = '';
     if (mode === 'replace') {
       folders = imported;

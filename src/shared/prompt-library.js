@@ -1,6 +1,7 @@
 (function attachPromptPocketPromptLibrary(global) {
   const SAFE_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
   const QUICK_SCOPE_MODES = new Set(['all', 'pinned', 'folder']);
+  const MAX_PROMPT_BACKUPS = 20;
 
   function defaultIdFactory() {
     if (global.crypto && typeof global.crypto.randomUUID === 'function') {
@@ -111,7 +112,7 @@
   function normalizePromptBackups(backups, options = {}) {
     const maxBackups = Number.isSafeInteger(options.maxBackups) && options.maxBackups > 0
       ? options.maxBackups
-      : 20;
+      : MAX_PROMPT_BACKUPS;
     return (Array.isArray(backups) ? backups : [])
       .filter(backup => (
         backup &&
@@ -136,11 +137,8 @@
   }
 
   function addPromptBackup(backups, folderList, source, options = {}) {
-    const maxBackups = Number.isSafeInteger(options.maxBackups) && options.maxBackups > 0
-      ? options.maxBackups
-      : 20;
     const backup = createPromptBackup(folderList, source, options);
-    const next = normalizePromptBackups([backup, ...(Array.isArray(backups) ? backups : [])], { maxBackups });
+    const next = normalizePromptBackups([backup, ...(Array.isArray(backups) ? backups : [])], options);
     return { backup, backups: next };
   }
 
@@ -385,6 +383,7 @@
   }
 
   const api = {
+    MAX_PROMPT_BACKUPS,
     normalizeSearch,
     getSearchTokens,
     isSafeId,
