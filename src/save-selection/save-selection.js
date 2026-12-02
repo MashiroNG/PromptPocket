@@ -22,20 +22,11 @@ function sendFolderMessage(message, options) {
   );
 }
 
-function applyTheme(theme) {
-  document.documentElement.classList.toggle('theme-light', theme !== 'dark');
-}
-
 function updateCharacterCounts() {
   const title = document.getElementById('promptTitle').value;
   const text = document.getElementById('promptText').value;
   document.getElementById('titleCount').textContent = `${Array.from(title).length} 字`;
   document.getElementById('textCount').textContent = `${Array.from(text).length} 字`;
-}
-
-async function loadTheme() {
-  const { sidepanelTheme } = await chrome.storage.local.get({ sidepanelTheme: 'light' });
-  applyTheme(sidepanelTheme);
 }
 
 function showError(message) {
@@ -167,11 +158,4 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') closeSavePage();
 });
 
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.sidepanelTheme) {
-    applyTheme(changes.sidepanelTheme.newValue);
-  }
-});
-
-loadTheme().catch(() => {});
 loadDraft().catch((error) => showError(error.message || '读取选中内容失败。'));
